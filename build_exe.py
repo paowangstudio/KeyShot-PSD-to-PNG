@@ -24,6 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "src" / "psd_to_png_gui.py"
 ICON = ROOT / "assets" / "app_icon.ico"
+VERSION_FILE = ROOT / "version_info.txt"
 ASSETS = ROOT / "assets"
 PYTHON_BASE = Path(r"C:\Users\Administrator\AppData\Local\Programs\Python\Python313")
 TKINTER_PY = PYTHON_BASE / "Lib" / "tkinter"
@@ -57,6 +58,7 @@ def pyinstaller_args(mode: str, work: Path, out: Path, spec: Path) -> list:
         "--noconfirm",
         "--windowed",
         "--icon", str(ICON),
+        "--version-file", str(VERSION_FILE),
         "--add-data", f"{ASSETS};assets",
         # Python 更新后 PyInstaller 的 Tcl 探针偶尔会误判 Tk 安装损坏，
         # 进而把 tkinter 整个排除。显式收入纯 Python 包，运行时再配合

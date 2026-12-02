@@ -27,6 +27,8 @@ import json
 import math
 import os
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -36,9 +38,37 @@ from types import SimpleNamespace
 from pathlib import Path
 
 APP_TITLE = "PSD / PSB 一键转 PNG · JPG"
-VERSION = "3.0"
+VERSION = "3.1"
 SUPPORTED_EXTS = {".psd", ".psb"}
 FORMATS = ("png", "jpg")
+
+
+def project_export_root(source: Path) -> Path:
+    """优先使用项目现有的“01-图片”，否则回到源文件旁边。
+
+    兼容目录名中的空格以及中英文横线；源文件位于项目根目录、
+    01/02 子目录时都能找到同级的输出目录。
+    """
+    source = Path(source)
+    start = source.parent
+    candidates = (start, start.parent, start.parent.parent)
+    for parent in candidates:
+        if not parent.is_dir():
+            continue
+        try:
+            own_compact = re.sub(r"[\s\-_－—]+", "", parent.name).lower()
+            if own_compact.startswith("01图片"):
+                return parent
+            children = parent.iterdir()
+            for child in children:
+                if not child.is_dir():
+                    continue
+                compact = re.sub(r"[\s\-_－—]+", "", child.name).lower()
+                if compact.startswith("01图片"):
+                    return child
+        except OSError:
+            continue
+    return start
 
 
 def resource_path(relative: str) -> Path:
@@ -440,6 +470,8 @@ DEFAULT_SETTINGS = {
     "conflict": "number",
     "aplus_quality": 95,
     "aplus_reference": "",
+    "aplus_cut_mode": "fixed",
+    "aplus_output_root": r"D:\2026\NTT\NTT164\01- 图片",
 }
 
 SETTINGS_PATH = (Path(os.environ.get("APPDATA", tempfile.gettempdir())) /
@@ -473,6 +505,12 @@ def normalize_settings(data):
     reference = data.get("aplus_reference")
     if isinstance(reference, str):
         out["aplus_reference"] = reference
+    cut_mode = data.get("aplus_cut_mode")
+    if cut_mode in ("fixed", "reference"):
+        out["aplus_cut_mode"] = cut_mode
+    output_root = data.get("aplus_output_root")
+    if isinstance(output_root, str):
+        out["aplus_output_root"] = output_root
     return out
 
 
@@ -541,8 +579,9 @@ def split_a_plus_fixed(src: Path, output_root=None, quality=95):
         if image.height % height:
             raise ValueError(
                 f"{src.name} 高度 {image.height}px 不能被单屏高度 {height}px 整除")
-        root = Path(output_root) if output_root else src.parent
-        folder = root / src.stem
+        # Explicit output_root is the exact result folder. Without it, retain
+        # the historical source-adjacent folder behavior for API compatibility.
+        folder = Path(output_root) if output_root else src.parent / src.stem
         outputs = []
         for index, top in enumerate(range(0, image.height, height), 1):
             out = folder / f"{prefix}{index}.jpg"
@@ -779,8 +818,12 @@ def _reference_module_groups(reference_root: Path, src: Path, width: int,
     return matched
 
 
-def split_a_plus_reference(src: Path, reference_root: Path, quality=95):
-    """按照旧版文件夹的目录、文件名和尺寸，用新版连屏图原位更新。"""
+def split_a_plus_reference(src: Path, reference_root: Path, quality=95,
+                           output_root=None):
+    """读取旧版目录、文件名和尺寸，将新版切片写入独立结果目录。
+
+    reference_root 永远只读，避免“参考文件夹”意外变成覆盖目标。
+    """
     src, reference_root = Path(src), Path(reference_root)
     image = _open_rgb(src)
     try:
@@ -802,7 +845,14 @@ def split_a_plus_reference(src: Path, reference_root: Path, quality=95):
             raise ValueError(f"找到多个可能的参考组（{choices}），请让连屏文件名包含对应文件夹名")
 
         outputs, top = [], 0
-        for out, height in items:
+        destination = (Path(output_root) if output_root else
+                       src.parent / f"{src.stem}_导图")
+        for old_path, height in items:
+            try:
+                relative = old_path.relative_to(reference_root)
+            except ValueError:
+                relative = Path(old_path.parent.name) / old_path.name
+            out = destination / relative
             tile = image.crop((0, top, image.width, top + height))
             try:
                 _save_jpeg(tile, out, quality)
@@ -1547,6 +1597,8 @@ class App:
         self.output_dirs = []
         self.aplus_quality = self.settings["aplus_quality"]
         self.aplus_reference = self.settings["aplus_reference"]
+        self.aplus_cut_mode = self.settings["aplus_cut_mode"]
+        self.aplus_output_root = self.settings["aplus_output_root"]
 
         self.root = TkinterDnD.Tk() if TkinterDnD else tk.Tk()
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
@@ -1880,6 +1932,8 @@ class App:
             "conflict": self.conflict.get(),
             "aplus_quality": self.aplus_quality,
             "aplus_reference": self.aplus_reference,
+            "aplus_cut_mode": self.aplus_cut_mode,
+            "aplus_output_root": self.aplus_output_root,
         }
         self.settings = data
         save_settings(data)
@@ -1945,7 +1999,7 @@ class App:
         tk.Label(apt, text="亚马逊高级 A+ 连屏导图",
                  font=("Microsoft YaHei UI", 14, "bold"),
                  bg=C_PURPLE, fg="white").pack(anchor="w")
-        tk.Label(apt, text="按旧版文件名和尺寸原位覆盖，或按 1464×600 / 1200×900 自动切图",
+        tk.Label(apt, text="默认按亚马逊标准尺寸切图；需要替换旧项目时可选旧版尺寸",
                  font=("Microsoft YaHei UI", 9), bg=C_PURPLE,
                  fg="#ede9fe").pack(anchor="w", pady=(3, 0))
 
@@ -1979,7 +2033,8 @@ class App:
             refresh()
             if added:
                 # 拖入后立刻给出可见反馈，避免用户以为“没反应”。
-                status.set(f"已添加 {added} 个连屏图，共 {len(files)} 个；点「开始转换」执行")
+                first_out = project_export_root(files[-added]) / Path(files[-added]).stem
+                status.set(f"已添加 {added} 个；将保存到：{first_out}")
             return added
 
         def pick_images():
@@ -2006,6 +2061,32 @@ class App:
         ap_body = tk.Frame(win, bg=C_BG)
         ap_body.pack(fill="both", expand=True, padx=18, pady=(12, 12))
 
+        # 三步操作指引：让第一次使用的同事无需说明文档也能完成导出。
+        steps = tk.Frame(ap_body, bg=C_BG)
+        steps.pack(fill="x", pady=(0, 10))
+        step_defs = (
+            ("1", "导入连屏源文件", "拖入或选择 PSD / PSB / 图片", C_PRIMARY),
+            ("2", "确认切图方式", "通常保持“亚马逊标准尺寸”", C_PURPLE),
+            ("3", "开始转换", "自动生成整体图与两端分图", "#16a34a"),
+            ("4", "查看结果文件夹", "优先 01-图片，否则在源文件旁", "#ea580c"),
+        )
+        for index, (number, title, hint, color) in enumerate(step_defs):
+            card = tk.Frame(steps, bg=C_CARD, highlightthickness=1,
+                            highlightbackground=C_BORDER)
+            card.grid(row=0, column=index, sticky="nsew",
+                      padx=(0 if index == 0 else 4,
+                            0 if index == len(step_defs) - 1 else 4))
+            steps.grid_columnconfigure(index, weight=1, uniform="aplus_steps")
+            tk.Label(card, text=number, font=("Segoe UI", 10, "bold"),
+                     bg=color, fg="white", width=2, pady=2).pack(
+                         side="left", padx=(9, 8), pady=9)
+            words = tk.Frame(card, bg=C_CARD)
+            words.pack(side="left", fill="both", expand=True, pady=6)
+            tk.Label(words, text=title, font=FB, bg=C_CARD,
+                     fg=C_INK).pack(anchor="w")
+            tk.Label(words, text=hint, font=("Microsoft YaHei UI", 8),
+                     bg=C_CARD, fg=C_MUTED).pack(anchor="w", pady=(2, 0))
+
         # 切图设置卡片
         cfg = tk.Frame(ap_body, bg=C_CARD, highlightthickness=1,
                        highlightbackground=C_BORDER)
@@ -2013,25 +2094,31 @@ class App:
         cfi = tk.Frame(cfg, bg=C_CARD)
         cfi.pack(fill="x", padx=16, pady=(12, 10))
 
-        mode = tk.StringVar(value="reference")
+        # 普通用户打开后直接按亚马逊标准尺寸切图；“旧版文件夹”只服务于
+        # 新设计稿原位替换旧项目，不应作为默认入口。
+        mode = tk.StringVar(value=self.aplus_cut_mode)
         mode_row = tk.Frame(cfi, bg=C_CARD)
         # 最近一次参考目录作为默认值带入；用户改动后在导图时保存。
         mode_row.pack(fill="x", pady=(0, 9))
         tk.Label(mode_row, text="切图方式", width=9, anchor="w",
                  font=FB, bg=C_CARD, fg=C_SUB).pack(side="left")
-        tk.Radiobutton(mode_row, text="参考旧版文件夹（推荐）", variable=mode,
-                       value="reference", bg=C_CARD, font=F, fg=C_INK,
-                       activebackground=C_CARD, selectcolor=C_SOFT_PURPLE,
-                       relief="flat").pack(side="left")
-        tk.Radiobutton(mode_row, text="固定尺寸自动切图", variable=mode,
-                       value="fixed", bg=C_CARD, font=F, fg=C_INK,
-                       activebackground=C_CARD, selectcolor=C_SOFT_PURPLE,
-                       relief="flat").pack(side="left", padx=12)
+        fixed_radio = tk.Radiobutton(
+            mode_row, text="按亚马逊标准尺寸切图（推荐）", variable=mode,
+            value="fixed", bg=C_CARD, font=F, fg=C_INK,
+            activebackground=C_CARD, selectcolor=C_SOFT_PURPLE,
+            relief="flat")
+        fixed_radio.pack(side="left")
+        reference_radio = tk.Radiobutton(
+            mode_row, text="按旧版尺寸和命名切图", variable=mode,
+            value="reference", bg=C_CARD, font=F, fg=C_INK,
+            activebackground=C_CARD, selectcolor=C_SOFT_PURPLE,
+            relief="flat")
+        reference_radio.pack(side="left", padx=12)
 
         reference = tk.StringVar(value=self.aplus_reference)
         ref_row = tk.Frame(cfi, bg=C_CARD)
         ref_row.pack(fill="x", pady=(0, 9))
-        tk.Label(ref_row, text="参考文件夹", width=9, anchor="w",
+        tk.Label(ref_row, text="旧版文件夹", width=9, anchor="w",
                  font=FB, bg=C_CARD, fg=C_SUB).pack(side="left")
         tk.Entry(ref_row, textvariable=reference, font=F, relief="solid",
                  bd=1).pack(side="left", fill="x", expand=True, padx=(0, 6))
@@ -2041,10 +2128,37 @@ class App:
                 parent=win, title="选择旧版高级 A+ 图片所在文件夹")
             if selected:
                 reference.set(selected)
+                # 选择即保存，不必等到转换完成；下次打开自动带出。
+                self.aplus_reference = selected
+                self.aplus_cut_mode = "reference"
+                self.persist_settings()
 
         tk.Button(ref_row, text="选择", command=pick_reference, font=F,
                   bg=C_CARD, fg=C_INK, bd=1, relief="solid",
                   activebackground="#f9fafb", padx=10).pack(side="left")
+
+        def update_cut_mode():
+            """Only show the old-project path when that specialist mode is chosen."""
+            if mode.get() == "reference":
+                ref_row.pack(fill="x", pady=(0, 9), after=mode_row)
+                status.set("参考切图：旧版文件夹只读取，不会覆盖")
+            else:
+                ref_row.pack_forget()
+                status.set("标准切图：电脑端 1464×600，手机端 1200×900")
+            self.aplus_cut_mode = mode.get()
+
+        fixed_radio.configure(command=update_cut_mode)
+        reference_radio.configure(command=update_cut_mode)
+
+        output_row = tk.Frame(cfi, bg=C_CARD)
+        output_row.pack(fill="x", pady=(0, 9))
+        tk.Label(output_row, text="保存位置", width=9, anchor="w",
+                 font=FB, bg=C_CARD, fg=C_SUB).pack(side="left")
+        tk.Label(output_row, text="优先保存到 01-图片，无需选择",
+                 font=FB, bg=C_CARD, fg=C_PRIMARY).pack(side="left")
+        tk.Label(cfi, text="没有 01-图片时，自动保存到源文件旁边",
+                 font=("Microsoft YaHei UI", 8), bg=C_CARD,
+                 fg=C_MUTED).pack(anchor="w", padx=(76, 0), pady=(0, 8))
 
         quality = tk.IntVar(value=self.aplus_quality)
         option_row = tk.Frame(cfi, bg=C_CARD)
@@ -2073,17 +2187,18 @@ class App:
         status = tk.StringVar(value="请添加新版连屏图")
         tk.Label(ap_body, textvariable=status, anchor="w", bg=C_BG,
                  fg=C_PRIMARY, font=F).pack(fill="x", pady=(4, 0))
+        update_cut_mode()
         buttons = tk.Frame(ap_body, bg=C_BG)
         buttons.pack(fill="x", pady=(10, 0))
         lbtn = dict(font=F, bg=C_CARD, fg=C_INK, bd=1, relief="solid",
                     highlightthickness=0, padx=10, pady=5,
                     activebackground="#f9fafb")
-        tk.Button(buttons, text="选择新版连屏图（可多选）",
+        tk.Button(buttons, text="第 1 步：选择连屏图（可多选）",
                   command=pick_images, **lbtn).pack(side="left")
         tk.Button(buttons, text="清空", command=lambda: (files.clear(), refresh()),
                   **lbtn).pack(side="left", padx=7)
 
-        start_button = tk.Button(buttons, text="开始转换", bg=C_PURPLE, fg="white",
+        start_button = tk.Button(buttons, text="第 3 步：开始转换", bg=C_PURPLE, fg="white",
                                  font=("Microsoft YaHei UI", 11, "bold"),
                                  bd=0, padx=24, pady=9,
                                  activebackground=C_PURPLE_D, activeforeground="white")
@@ -2091,6 +2206,8 @@ class App:
 
         def run_worker(selected, selected_mode, folder, jpg_quality):
             succeeded, failed = 0, []
+            result_dirs = []
+            result_checks = []
             # PSD / PSB 不能被 PIL 读取，先用 Photoshop 渲染成临时 JPG 再切图。
             tmp_dir = Path(tempfile.gettempdir()) / f"psdtool_aplus_{os.getpid()}"
             for src in selected:
@@ -2098,6 +2215,10 @@ class App:
                 source_psd = None
                 try:
                     work = Path(src)
+                    source_stem = work.stem
+                    # 每个结果始终跟随自己的源文件，按源文件名建立文件夹。
+                    # 必须在 PSD 被替换成临时 JPG 前计算，避免结果掉进临时目录。
+                    destination_root = project_export_root(work) / work.stem
                     if work.suffix.lower() in SUPPORTED_EXTS:
                         source_psd = work
                         self.ui(lambda n=work.name: status.set(f"正在渲染 {n}（Photoshop 大文件请稍候）…"))
@@ -2106,7 +2227,28 @@ class App:
                         render_psd_to_jpg(work, temp_jpg)
                         work = temp_jpg
 
-                    if is_a_plus_contact_sheet(work):
+                    # 先确认本次源图可读取；确认后完整替换该源文件的旧结果，
+                    # 避免上次多出的分图残留并混入本次验收。
+                    contact_sheet = is_a_plus_contact_sheet(work)
+                    export_root = project_export_root(Path(src))
+                    if destination_root.resolve().parent != export_root.resolve():
+                        raise ValueError("输出目录校验失败，已停止替换旧结果")
+                    if destination_root.exists():
+                        shutil.rmtree(destination_root)
+
+                    # 除了电脑端/手机端分图，结果文件夹根目录始终保留完整大图。
+                    destination_root.mkdir(parents=True, exist_ok=True)
+                    overall = destination_root / f"{source_stem}-整体效果图.jpg"
+                    if work.suffix.lower() in {".jpg", ".jpeg"}:
+                        shutil.copy2(work, overall)
+                    else:
+                        from PIL import Image
+                        with Image.open(work) as full_image:
+                            full_image.convert("RGB").save(
+                                overall, "JPEG", quality=jpg_quality,
+                                subsampling=0)
+
+                    if contact_sheet:
                         # 3648px 等宽的电脑端+手机端组合总图：自动识别两列和白色间隔。
                         ref = Path(folder) if (selected_mode == "reference" and folder) else None
                         outputs = []
@@ -2118,7 +2260,7 @@ class App:
                                 boards = read_artboards(source_psd, mf)
                                 if boards:
                                     outputs = split_a_plus_by_artboards(
-                                        work, boards, ref, jpg_quality)
+                                        work, boards, destination_root, jpg_quality)
                                     if outputs:
                                         self.log(f"√ 高级A+：{src.name} 使用画板名字命名（{len(boards)} 个画板）")
                             except Exception as be:
@@ -2127,13 +2269,57 @@ class App:
                         if not outputs:
                             # 读不到画板则沿用参考文件夹的中文业务名。
                             outputs = split_a_plus_contact_sheet(
-                                work, ref, jpg_quality, reference_root=ref)
+                                work, destination_root, jpg_quality,
+                                reference_root=ref)
                     elif selected_mode == "reference":
-                        outputs = split_a_plus_reference(work, Path(folder), jpg_quality)
+                        outputs = split_a_plus_reference(
+                            work, Path(folder), jpg_quality,
+                            output_root=destination_root)
                     else:
-                        outputs = split_a_plus_fixed(work, None, jpg_quality)
+                        from PIL import Image
+                        with Image.open(work) as size_probe:
+                            fixed_folder = ("电脑端" if size_probe.width == 1464
+                                            else "手机端" if size_probe.width == 1200
+                                            else "切图结果")
+                        outputs = split_a_plus_fixed(
+                            work, destination_root / fixed_folder, jpg_quality)
+                    outputs.append(overall)
+                    pc_dir = destination_root / "电脑端"
+                    mobile_dir = destination_root / "手机端"
+                    image_suffixes = {".jpg", ".jpeg", ".png", ".webp"}
+                    pc_count = (sum(1 for p in pc_dir.iterdir()
+                                    if p.is_file() and p.suffix.lower() in image_suffixes)
+                                if pc_dir.is_dir() else 0)
+                    mobile_count = (sum(1 for p in mobile_dir.iterdir()
+                                        if p.is_file() and p.suffix.lower() in image_suffixes)
+                                    if mobile_dir.is_dir() else 0)
+                    missing = []
+                    if not overall.is_file() or overall.stat().st_size == 0:
+                        missing.append("整体效果图")
+                    if contact_sheet and pc_count == 0:
+                        missing.append("电脑端分图")
+                    if contact_sheet and mobile_count == 0:
+                        missing.append("手机端分图")
+                    check_text = (f"{source_stem}：整体效果图 1 张，电脑端 {pc_count} 张，"
+                                  f"手机端 {mobile_count} 张")
+                    if missing:
+                        check_text += "；缺少 " + "、".join(missing)
+                        failed.append(check_text)
+                    else:
+                        result_checks.append(check_text)
+                        self.log(f"  验收通过：整体效果图 1，电脑端 {pc_count}，手机端 {mobile_count}")
                     succeeded += 1
+                    if outputs:
+                        try:
+                            common = Path(os.path.commonpath(
+                                [str(Path(item).parent) for item in outputs]))
+                        except (ValueError, OSError):
+                            common = Path(outputs[0]).parent
+                        if common not in result_dirs:
+                            result_dirs.append(common)
                     self.log(f"√ 高级A+：{src.name} → {len(outputs)} 张")
+                    if outputs:
+                        self.log(f"  保存位置：{common}")
                 except Exception as exc:
                     failed.append(f"{src.name}：{exc}")
                 finally:
@@ -2145,14 +2331,25 @@ class App:
 
             def done():
                 start_button.configure(state="normal")
-                status.set(f"完成：成功 {succeeded}，失败 {len(failed)}")
+                location = str(result_dirs[0]) if result_dirs else "未生成文件"
+                status.set(f"完成：成功 {succeeded}，失败 {len(failed)} · {location}")
                 if failed:
                     self.messagebox.showwarning(
                         "高级 A+ 连屏导图", "\n".join(failed), parent=win)
                 else:
+                    shown = "\n".join(str(path) for path in result_dirs[:5])
+                    if len(result_dirs) > 5:
+                        shown += f"\n…另有 {len(result_dirs) - 5} 个文件夹"
                     self.messagebox.showinfo(
                         "高级 A+ 连屏导图",
-                        f"已完成 {succeeded} 张连屏图的切图。", parent=win)
+                        f"已完成并自动验收。\n\n" + "\n".join(result_checks[:8]) +
+                        f"\n\n保存位置：\n{shown}",
+                        parent=win)
+                if result_dirs:
+                    try:
+                        subprocess.Popen(["explorer", str(result_dirs[0])])
+                    except OSError as exc:
+                        self.log(f"! 无法自动打开结果文件夹：{exc}")
             self.ui(done)
 
         def start_a_plus():
@@ -2164,14 +2361,22 @@ class App:
             folder = reference.get().strip()
             if selected_mode == "reference" and not folder:
                 self.messagebox.showinfo(
-                    "高级 A+ 连屏导图", "请选择旧版图片所在文件夹", parent=win)
+                    "高级 A+ 连屏导图",
+                    "当前选择了“按旧版尺寸和命名切图”，请先选择旧版图片文件夹；\n"
+                    "普通切图请改选“按亚马逊标准尺寸切图”。", parent=win)
+                return
+            if selected_mode == "reference" and not Path(folder).is_dir():
+                self.messagebox.showinfo(
+                    "高级 A+ 连屏导图",
+                    "记住的旧版文件夹已不存在，请重新选择一次。", parent=win)
                 return
             # 记住质量与最近参考目录（参考模式即用户明确同意覆盖旧版分图）
             self.aplus_quality = quality.get()
             self.aplus_reference = folder
+            self.aplus_cut_mode = selected_mode
             self.persist_settings()
             start_button.configure(state="disabled")
-            status.set(f"正在处理 {len(files)} 张连屏图……")
+            status.set(f"正在处理 {len(files)} 张 · 正在按项目结构自动保存")
             threading.Thread(
                 target=run_worker,
                 args=(list(files), selected_mode, folder, quality.get()),
@@ -2182,7 +2387,8 @@ class App:
         # 显示从主界面带入的 PSD / PSB；若有文件则提示用户直接点开始。
         refresh()
         if files:
-            status.set(f"已带入主界面的 {len(files)} 个连屏源文件，可直接点「开始转换」")
+            first_out = project_export_root(files[0]) / Path(files[0]).stem
+            status.set(f"已带入 {len(files)} 个源文件；将保存到：{first_out}")
             self.log(f"高级 A+：已从主界面带入 {len(files)} 个 PSD / PSB 源文件")
 
     def add_paths(self, paths):
@@ -2593,7 +2799,7 @@ class ModernApp(LegacyApp):
         main = ctk.CTkFrame(self.root, corner_radius=0, fg_color="#eef2f7")
         main.grid(row=0, column=1, sticky="nsew")
         main.grid_columnconfigure(0, weight=1)
-        main.grid_rowconfigure(2, weight=1)
+        main.grid_rowconfigure(3, weight=1)
 
         top = ctk.CTkFrame(main, fg_color="transparent")
         top.grid(row=0, column=0, sticky="ew", padx=28, pady=(20, 10))
@@ -2605,18 +2811,56 @@ class ModernApp(LegacyApp):
             text_color="#64748b", font=small)
         self.page_hint.pack(anchor="w", pady=(2, 0))
 
+        # 主界面四步指引；随三个业务模式自动切换内容。
+        self.main_aplus_steps = ctk.CTkFrame(
+            main, corner_radius=14, fg_color="#ffffff",
+            border_width=1, border_color="#ddd6fe")
+        self.main_aplus_steps.grid(row=1, column=0, sticky="ew",
+                                   padx=28, pady=(0, 12))
+        for col in range(4):
+            self.main_aplus_steps.grid_columnconfigure(col, weight=1,
+                                                        uniform="main_aplus_steps")
+        self.main_step_badges = []
+        self.main_step_titles = []
+        self.main_step_details = []
+        for col, (number, heading, detail) in enumerate((
+                ("1", "导入连屏源文件", "拖入或选择 PSD / PSB"),
+                ("2", "确认切图方式", "通常使用亚马逊标准尺寸"),
+                ("3", "开始转换", "生成整体图与两端分图"),
+                ("4", "查看结果", "优先 01-图片，否则源文件旁"))):
+            item = ctk.CTkFrame(self.main_aplus_steps, fg_color="transparent")
+            item.grid(row=0, column=col, sticky="ew", padx=12, pady=10)
+            badge = ctk.CTkLabel(item, text=number, width=28, height=28,
+                                 corner_radius=14, fg_color="#7c3aed",
+                                 text_color="white",
+                                 font=("Segoe UI", 11, "bold"))
+            badge.pack(side="left")
+            words = ctk.CTkFrame(item, fg_color="transparent")
+            words.pack(side="left", padx=(9, 0))
+            title = ctk.CTkLabel(words, text=heading, anchor="w",
+                                 text_color="#1e293b",
+                                 font=("Microsoft YaHei UI", 11, "bold"))
+            title.pack(anchor="w")
+            detail_label = ctk.CTkLabel(words, text=detail, anchor="w",
+                                        text_color="#64748b",
+                                        font=("Microsoft YaHei UI", 9))
+            detail_label.pack(anchor="w")
+            self.main_step_badges.append(badge)
+            self.main_step_titles.append(title)
+            self.main_step_details.append(detail_label)
+
         self.drop = self.tk.Label(
             main, text="⇧\n将 PSD / PSB 文件或文件夹拖到这里\n也可以点击下方按钮选择",
             font=("Microsoft YaHei UI", 16, "bold"), bg="#eff6ff", fg="#1d4ed8",
             justify="center", relief="flat", bd=0, cursor="hand2")
-        self.drop.grid(row=1, column=0, sticky="ew", padx=28, pady=(0, 14),
+        self.drop.grid(row=2, column=0, sticky="ew", padx=28, pady=(0, 14),
                        ipady=36)
         self.drop.configure(highlightthickness=2, highlightbackground="#60a5fa",
                             highlightcolor="#2563eb")
         self.drop.bind("<Button-1>", lambda _event: self.pick_files())
 
         content = ctk.CTkFrame(main, fg_color="transparent")
-        content.grid(row=2, column=0, sticky="nsew", padx=28)
+        content.grid(row=3, column=0, sticky="nsew", padx=28)
         content.grid_columnconfigure(0, weight=1)
         content.grid_rowconfigure(2, weight=1)
 
@@ -2624,9 +2868,11 @@ class ModernApp(LegacyApp):
                                 border_width=1, border_color="#e2e8f0")
         settings.grid(row=0, column=0, sticky="ew")
         settings.grid_columnconfigure(1, weight=1)
-        ctk.CTkLabel(settings, text="导出设置", font=("Microsoft YaHei UI", 14, "bold"),
-                     text_color="#1e293b").grid(row=0, column=0, columnspan=4,
-                                                 sticky="w", padx=18, pady=(14, 8))
+        self.settings_title = ctk.CTkLabel(
+            settings, text="导出设置", font=("Microsoft YaHei UI", 14, "bold"),
+            text_color="#1e293b")
+        self.settings_title.grid(row=0, column=0, columnspan=4,
+                                 sticky="w", padx=18, pady=(14, 8))
         ctk.CTkLabel(settings, text="裁切方式", font=small,
                      text_color="#64748b").grid(row=1, column=0, sticky="w",
                                                  padx=(18, 8), pady=8)
@@ -2744,6 +2990,36 @@ class ModernApp(LegacyApp):
                              text_color="white" if selected else "#d1d5db")
         aplus = mode.startswith("高级 A+")
         artboard = mode.startswith("主副图画板")
+        if aplus:
+            step_color = "#7c3aed"
+            step_texts = (
+                ("导入连屏源文件", "拖入或选择 PSD / PSB"),
+                ("确认切图方式", "通常使用亚马逊标准尺寸"),
+                ("开始转换", "生成整体图与两端分图"),
+                ("查看结果", "优先 01-图片，否则源文件旁"),
+            )
+        elif artboard:
+            step_color = "#2563eb"
+            step_texts = (
+                ("导入画板源文件", "拖入或选择 PSD / PSB"),
+                ("确认画板与命名", "每个画板使用画板名称"),
+                ("开始转换", "自动逐画板导出 JPG"),
+                ("查看结果", "保存在源文件同名文件夹"),
+            )
+        else:
+            step_color = "#2563eb"
+            step_texts = (
+                ("导入渲染源文件", "拖入或选择 PSD / PSB"),
+                ("确认导出设置", "默认 JPG，可调整裁切"),
+                ("开始转换", "自动渲染并保存图片"),
+                ("查看结果", "JPG 默认在源文件旁边"),
+            )
+        for badge, title, detail, (heading, hint) in zip(
+                self.main_step_badges, self.main_step_titles,
+                self.main_step_details, step_texts):
+            badge.configure(fg_color=step_color)
+            title.configure(text=heading)
+            detail.configure(text=hint)
         for item in self.conflict_controls:
             item.configure(state="disabled" if (aplus or artboard) else "normal")
         if hasattr(self, "cb_png"):
@@ -2754,27 +3030,33 @@ class ModernApp(LegacyApp):
             self.var_jpg.set(True)
         if aplus:
             self.page_title.configure(text="高级 A+ 连屏")
-            self.page_hint.configure(text="自动生成电脑端与手机端分图")
-            self.drop.configure(text="✦\n高级 A+ 使用独立工作区\n点击“打开高级 A+”开始",
+            self.page_hint.configure(text="按上方 1 → 2 → 3 → 4 操作；完成后自动打开结果文件夹")
+            self.drop.configure(text="第 1 步\n将高级 A+ 连屏 PSD / PSB 拖到这里\n也可以点击此区域选择文件",
                                 bg="#f5f3ff", fg="#6d28d9",
                                 highlightbackground="#a78bfa")
-            self.btn_go.configure(text="高级 A+ 开始转换", fg_color="#7c3aed",
+            self.settings_title.configure(text="第 2 步：确认设置（普通任务保持默认即可）")
+            self.btn_files.configure(text="第 1 步：选择文件")
+            self.btn_go.configure(text="第 3 步：打开并转换", fg_color="#7c3aed",
                                   hover_color="#6d28d9")
         elif mode.startswith("主副图画板"):
             self.page_title.configure(text="主副图画板")
-            self.page_hint.configure(text="每个画板单独导出 JPG，并使用画板名称命名")
-            self.drop.configure(text="⇧\n将主副图 PSD / PSB 拖到这里\n自动建立同名输出文件夹",
+            self.page_hint.configure(text="按上方 1 → 2 → 3 → 4 操作，每个画板单独导出 JPG")
+            self.drop.configure(text="第 1 步\n将主副图画板 PSD / PSB 拖到这里\n也可以点击此区域选择文件",
                                 bg="#eff6ff", fg="#1d4ed8",
                                 highlightbackground="#60a5fa")
-            self.btn_go.configure(text="开始转换", fg_color="#2563eb",
+            self.settings_title.configure(text="第 2 步：确认画板导出设置")
+            self.btn_files.configure(text="第 1 步：选择文件")
+            self.btn_go.configure(text="第 3 步：开始转换", fg_color="#2563eb",
                                   hover_color="#1d4ed8")
         else:
             self.page_title.configure(text="渲染图片")
-            self.page_hint.configure(text="拖入即转换 · JPG 存在源文件旁 · 自动补写 PSD 缩略图")
-            self.drop.configure(text="⇧\n将渲染 PSD / PSB 文件或文件夹拖到这里\n也可以点击下方按钮选择",
+            self.page_hint.configure(text="按上方 1 → 2 → 3 → 4 操作，JPG 默认保存在源文件旁边")
+            self.drop.configure(text="第 1 步\n将渲染 PSD / PSB 文件或文件夹拖到这里\n也可以点击此区域选择文件",
                                 bg="#eff6ff", fg="#1d4ed8",
                                 highlightbackground="#60a5fa")
-            self.btn_go.configure(text="开始转换", fg_color="#2563eb",
+            self.settings_title.configure(text="第 2 步：确认导出设置")
+            self.btn_files.configure(text="第 1 步：选择文件")
+            self.btn_go.configure(text="第 3 步：开始转换", fg_color="#2563eb",
                                   hover_color="#1d4ed8")
 
 
