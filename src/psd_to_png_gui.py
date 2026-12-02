@@ -34,6 +34,7 @@ import tempfile
 import threading
 import time
 import traceback
+import webbrowser
 from types import SimpleNamespace
 from pathlib import Path
 
@@ -2794,6 +2795,11 @@ class ModernApp(LegacyApp):
         ctk.CTkLabel(sidebar, text=f"版本  {VERSION}", text_color="#6b7280",
                      font=("Segoe UI", 10)).pack(side="bottom", anchor="w",
                                                    padx=22, pady=20)
+        ctk.CTkButton(
+            sidebar, text="?   关于软件", anchor="w", height=38,
+            corner_radius=10, fg_color="transparent", hover_color="#1f2937",
+            text_color="#9ca3af", font=small, command=self.show_about).pack(
+                side="bottom", fill="x", padx=14, pady=(0, 2))
 
         # 主工作区
         main = ctk.CTkFrame(self.root, corner_radius=0, fg_color="#eef2f7")
@@ -3058,6 +3064,76 @@ class ModernApp(LegacyApp):
             self.btn_files.configure(text="第 1 步：选择文件")
             self.btn_go.configure(text="第 3 步：开始转换", fg_color="#2563eb",
                                   hover_color="#1d4ed8")
+
+    def show_about(self):
+        """显示面向普通用户的版本、版权、能力与运行要求。"""
+        import customtkinter as ctk
+
+        existing = getattr(self, "_about_win", None)
+        if existing is not None:
+            try:
+                if existing.winfo_exists():
+                    existing.lift()
+                    return
+            except Exception:
+                pass
+
+        win = ctk.CTkToplevel(self.root)
+        self._about_win = win
+        win.title("关于 PSD Studio")
+        win.geometry("590x560")
+        win.resizable(False, False)
+        win.configure(fg_color="#eef2f7")
+        win.transient(self.root)
+
+        header = ctk.CTkFrame(win, corner_radius=0, fg_color="#111827")
+        header.pack(fill="x")
+        ctk.CTkLabel(header, text="PSD Studio", text_color="white",
+                     font=("Segoe UI", 24, "bold")).pack(
+                         anchor="w", padx=26, pady=(20, 2))
+        ctk.CTkLabel(
+            header, text=f"PSD / PSB 一键导图工具  ·  v{VERSION}",
+            text_color="#93c5fd", font=("Microsoft YaHei UI", 12)).pack(
+                anchor="w", padx=26, pady=(0, 20))
+
+        card = ctk.CTkFrame(win, corner_radius=14, fg_color="white",
+                            border_width=1, border_color="#e2e8f0")
+        card.pack(fill="both", expand=True, padx=22, pady=18)
+        details = (
+            "主要功能\n"
+            "• 渲染图片：PSD / PSB 批量导出 JPG / PNG\n"
+            "• 主副图画板：按画板名称逐张导出并生成整体效果图\n"
+            "• 高级 A+：自动生成整体图、电脑端和手机端分图\n\n"
+            "保存规则\n"
+            "• 渲染 JPG 默认保存在源文件旁边\n"
+            "• 主副图保存在源文件同名文件夹\n"
+            "• 高级 A+ 优先保存到项目 01-图片，找不到时保存到源文件旁\n\n"
+            "运行要求\n"
+            "• Windows 10 / 11 64 位；无需安装 Python\n"
+            "• 处理 PSD / PSB 需要安装 Adobe Photoshop\n"
+            "• 所有文件均在本机处理，不会上传\n\n"
+            "版权信息\n"
+            "Copyright © 2026 炮王电商设计工具箱\n"
+            "开源许可：MIT License"
+        )
+        ctk.CTkLabel(card, text=details, justify="left", anchor="nw",
+                     text_color="#334155",
+                     font=("Microsoft YaHei UI", 11)).pack(
+                         fill="both", expand=True, padx=22, pady=18)
+
+        actions = ctk.CTkFrame(win, fg_color="transparent")
+        actions.pack(fill="x", padx=22, pady=(0, 18))
+        ctk.CTkButton(
+            actions, text="打开 GitHub 项目主页", width=180,
+            fg_color="#2563eb", hover_color="#1d4ed8",
+            command=lambda: webbrowser.open(
+                "https://github.com/1187574340yangping-hash/KeyShot-PSD-to-PNG"))\
+            .pack(side="left")
+        ctk.CTkButton(actions, text="关闭", width=90,
+                      fg_color="#64748b", hover_color="#475569",
+                      command=win.destroy).pack(side="right")
+        win.protocol("WM_DELETE_WINDOW", win.destroy)
+        win.after(100, win.lift)
 
 
 # 默认启用现代界面；LegacyApp 保留作故障回退和代码对照。
