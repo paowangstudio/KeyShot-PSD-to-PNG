@@ -282,8 +282,13 @@ def build_artboard_script(psd, output_dir, manifest, progress_file=None,
         "for(var i=0;i<d.layers.length;i++){var rect=artboardRect(d.layers[i]);"
         "if(!rect)continue;"
         "if(cf.exists){mf.writeln('CANCELLED');break;}"
-        "var n=cleanName(d.layers[i].name),overview=!isNativeArtboard(d.layers[i])"
-        "&&/(整体|总览)/.test(n);if(overview){var ur=overviewRect();if(ur)rect=ur;}"
+        "var n=cleanName(d.layers[i].name),nativeBoard=isNativeArtboard(d.layers[i]),"
+        "ur=overviewRect(),overview=!nativeBoard&&/(整体|总览)/.test(n);"
+        # 有些业务总览层直接使用型号命名（如 NTT100-LV），没有“整体/总览”字样。
+        # 若顶层非画板组的边界完整覆盖所有原生画板的联合范围，也将它识别为总览。
+        "if(!overview&&!nativeBoard&&ur&&rect[0]<=ur[0]+4&&rect[1]<=ur[1]+4"
+        "&&rect[2]>=ur[2]-4&&rect[3]>=ur[3]-4)overview=true;"
+        "if(overview&&ur)rect=ur;"
         "var out=new File('" +
         js_escape(output_dir) + "/'+n+'.jpg'),z=2;"
         "while(out.exists){out=new File('" + js_escape(output_dir) +
@@ -1490,6 +1495,9 @@ def selftest() -> int:
     check("主副图模式将全部原生画板合成为整体效果图",
           "overviewRect" in js_artboards and "(整体|总览)" in js_artboards
           and "overview?isNativeArtboard" in js_artboards)
+    check("型号命名的总览组按联合边界自动识别",
+          "rect[0]<=ur[0]+4" in js_artboards
+          and "rect[3]>=ur[3]-4" in js_artboards)
 
     # --- v2.8：三种同名文件策略、PNG/JPG 共用后缀 ---
     with tempfile.TemporaryDirectory(prefix="psdtool_conflict_") as td:
