@@ -2895,6 +2895,13 @@ class ModernApp(LegacyApp):
             corner_radius=10, fg_color="transparent", hover_color="#1f2937",
             text_color="#9ca3af", font=small, command=self.show_about).pack(
                 side="bottom", fill="x", padx=14, pady=(0, 2))
+        ctk.CTkButton(
+            sidebar, text="♥   支持作者", anchor="w", height=38,
+            corner_radius=10, fg_color="transparent", hover_color="#1f2937",
+            text_color="#34d399", font=small,
+            command=lambda: webbrowser.open(
+                "https://github.com/paowangstudio/KeyShot-PSD-to-PNG/blob/main/SUPPORT.md"))\
+            .pack(side="bottom", fill="x", padx=14, pady=(0, 2))
 
         # 主工作区
         main = ctk.CTkFrame(self.root, corner_radius=0, fg_color="#eef2f7")
@@ -3244,6 +3251,12 @@ class ModernApp(LegacyApp):
             actions, text="导出诊断报告", width=140,
             fg_color="#d97706", hover_color="#b45309",
             command=self.export_diagnostics).pack(side="left", padx=10)
+        ctk.CTkButton(
+            actions, text="支持作者", width=100,
+            fg_color="#16a34a", hover_color="#15803d",
+            command=lambda: webbrowser.open(
+                "https://github.com/paowangstudio/KeyShot-PSD-to-PNG/blob/main/SUPPORT.md"))\
+            .pack(side="left")
         ctk.CTkButton(actions, text="关闭", width=90,
                       fg_color="#64748b", hover_color="#475569",
                       command=win.destroy).pack(side="right")

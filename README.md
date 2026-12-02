@@ -409,6 +409,14 @@ psd-to-png/
 
 ---
 
+## 支持作者
+
+如果这个工具帮你节省了工作时间，可以[查看微信赞赏码](SUPPORT.md)自愿支持维护、兼容性测试和文档更新。赞赏不等同于购买软件、订阅服务或获得额外功能。
+
+<a href="SUPPORT.md"><img src="docs/images/wechat-support.jpg" alt="微信赞赏码" width="260"></a>
+
+---
+
 ## License & 声明
 
 [MIT](LICENSE) · Copyright (c) 2026 paowangstudio
