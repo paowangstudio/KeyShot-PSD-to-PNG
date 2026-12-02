@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>主副图 / 高级A+ 渲染成果验收报告</title>
+<style>
+  :root{
+    --ink:#1a1f2b; --sub:#5b6478; --line:#e3e7ef; --bg:#f6f8fb;
+    --ok:#0f9d58; --okbg:#e8f6ee; --warn:#c77700; --warnbg:#fff4e2; --bad:#c62828; --badbg:#fdecec;
+    --brand:#2f6df6;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:-apple-system,"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;
+    font-size:14px;line-height:1.7;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:1080px;margin:0 auto;padding:36px 24px 64px}
+  header{background:#fff;border:1px solid var(--line);border-radius:14px;padding:26px 28px;margin-bottom:22px}
+  h1{font-size:22px;margin:0 0 6px;letter-spacing:.3px}
+  .meta{color:var(--sub);font-size:13px}
+  .meta b{color:var(--ink);font-weight:600}
+  h2{font-size:16px;margin:30px 0 12px;padding-left:11px;border-left:4px solid var(--brand);line-height:1.3}
+  h3{font-size:14px;margin:20px 0 8px;color:var(--sub);font-weight:600}
+  .card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:20px 22px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:left}
+  th{color:var(--sub);font-weight:600;background:#fafbfd;font-size:12.5px}
+  tr:last-child td{border-bottom:none}
+  td.num{font-variant-numeric:tabular-nums;font-family:Consolas,Menlo,monospace}
+  .badge{display:inline-block;padding:1px 9px;border-radius:20px;font-size:12px;font-weight:600;white-space:nowrap}
+  .b-ok{background:var(--okbg);color:var(--ok)}
+  .b-warn{background:var(--warnbg);color:var(--warn)}
+  .b-bad{background:var(--badbg);color:var(--bad)}
+  .imgbox{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;margin-top:12px}
+  .imgbox img{width:100%;display:block;border-radius:6px}
+  .cap{font-size:12.5px;color:var(--sub);margin-top:8px;text-align:center}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:12px}
+  .issue{border-left:4px solid var(--warn);background:#fff;border:1px solid var(--line);
+    border-left-width:4px;border-radius:10px;padding:14px 18px;margin-bottom:12px}
+  .issue.p1{border-left-color:var(--bad)}
+  .issue .t{font-weight:700;margin-bottom:4px}
+  .issue .t span{font-size:11.5px;font-weight:600;padding:1px 8px;border-radius:4px;margin-right:8px;vertical-align:1px}
+  .p1 .t span{background:var(--badbg);color:var(--bad)}
+  .issue:not(.p1) .t span{background:var(--warnbg);color:var(--warn)}
+  .issue p{margin:6px 0 0;color:#3d465a}
+  .kpi{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:6px 0 0}
+  .kpi div{background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+  .kpi b{display:block;font-size:22px;font-variant-numeric:tabular-nums;letter-spacing:.5px}
+  .kpi span{font-size:12px;color:var(--sub)}
+  .concl{background:#fff;border:1px solid var(--line);border-radius:12px;padding:20px 22px}
+  .concl ol{margin:0;padding-left:20px}
+  .concl li{margin:6px 0}
+  code{background:#f1f3f8;padding:1px 6px;border-radius:4px;font-size:12.5px;
+    font-family:Consolas,Menlo,monospace}
+  footer{margin-top:34px;color:#9aa3b5;font-size:12px;text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>主副图 / 高级A+ 渲染成果验收报告</h1>
+  <div class="meta">
+    产品：<b>MIAOYU 鼻専用 EMS 美顔器</b>（鼻子专用美颜器）　·　
+    项目：<b>G:\0本体\2026\8-24-鼻子专用美颜器</b><br>
+    验收时间：2026-12-02 20:20　·　验收工具：KeyShot-PSD-to-PNG v3.2（本地 Photoshop COM 导出）
+  </div>
+</header>
+
+<div class="kpi">
+  <div><b>18</b><span>受检图片总数</span></div>
+  <div><b>16</b><span>尺寸完全合规</span></div>
+  <div><b>2</b><span>序号错位（A03/A04）</span></div>
+  <div><b>1</b><span>旧批次尺寸异常</span></div>
+</div>
+
+<h2>一、验收范围与批次</h2>
+<div class="card">
+<table>
+  <tr><th>批次</th><th>路径</th><th>生成时间</th><th>张数</th><th>状态</th></tr>
+  <tr>
+    <td>主副图</td>
+    <td><code>01-交付\主副图</code></td>
+    <td class="num">2026-09-11 22:26</td>
+    <td class="num">8 + 1</td>
+    <td><span class="badge b-ok">通过</span></td>
+  </tr>
+  <tr>
+    <td>高级A+（新）</td>
+    <td><code>高级A+\</code></td>
+    <td class="num">2026-12-02 20:13</td>
+    <td class="num">10 + 1</td>
+    <td><span class="badge b-warn">尺寸通过 / 序号待修</span></td>
+  </tr>
+  <tr>
+    <td>高级A+（旧）</td>
+    <td><code>01-交付\高级A+\</code></td>
+    <td class="num">2026-09-11 22:28</td>
+    <td class="num">10 + 1</td>
+    <td><span class="badge b-bad">尺寸异常</span></td>
+  </tr>
+</table>
+<p style="margin:12px 0 0;color:#5b6478;font-size:12.5px">
+说明：<b>主副图</b>为 9/11 既有交付，本次未重新导出，仅做质量核验；<b>高级A+（新）</b>为今日 20:13 由本工具实际渲染产出。
+</p>
+</div>
+
+<h2>二、主副图 · 8 张（1600×1600 方图）</h2>
+<div class="card">
+<table>
+  <tr><th>文件名</th><th>尺寸</th><th>比例</th><th>体积</th><th>判定</th></tr>
+  <tr><td>主图.jpg</td><td class="num">1600×1600</td><td class="num">1.0000</td><td class="num">896 KB</td><td><span class="badge b-ok">合格</span></td></tr>
+  <tr><td>副图1.jpg</td><td class="num">1600×1600</td><td class="num">1.0000</td><td class="num">1473 KB</td><td><span class="badge b-ok">合格</span></td></tr>
+  <tr><td>副图2.jpg</td><td class="num">1600×1600</td><td class="num">1.0000</td><td class="num">1090 KB</td><td><span class="badge b-ok">合格</span></td></tr>
+  <tr><td>副3.jpg</td><td class="num">1600×1600</td><td class="num">1.0000</td><td class="num">792 KB</td><td><span class="badge b-ok">合格</span></td></tr>
+  <tr><td>副图5.jpg</td><td class="num">1600×1600</td><td class="num">1.0000</td><td class="num">841 KB</td><td><span class="badge b-ok">合格</span></td></tr>
+  <tr><td>副图6.jpg</td><td class="num">1600×1600</td><td class="num">1.0000</td><td class="num">937 KB</td><td><span class="badge b-ok">合格</span></td></tr>
+  <tr><td>副图6-2.jpg</td><td class="num">1600×1600</td><td class="num">1.0000</td><td class="num">1288 KB</td><td><span class="badge b-ok">合格</span></td></tr>
+  <tr><td>副图6 拷贝.jpg</td><td class="num">1600×1600</td><td class="num">1.0000</td><td class="num">1179 KB</td><td><span class="badge b-ok">合格</span></td></tr>
+  <tr><td>整体效果图.jpg</td><td class="num">6541×3247</td><td class="num">2.0145</td><td class="num">8610 KB</td><td><span class="badge b-ok">合格</span></td></tr>
+</table>
+<div class="imgbox">
+  <img src="artboard-8-grid.jpg" alt="主副图 8 张对照">
+  <div class="cap">主副图 8 张对照 · 全部 1600×1600，画面完整、无裁切、产品与文案齐全</div>
+</div>
+</div>
+
+<h2>三、高级A+ · 电脑端 / 手机端</h2>
+<div class="card">
+<h3>电脑端（5 张 · 1464×600 · 亚马逊 A+ 标准模块尺寸）</h3>
+<table>
+  <tr><th>文件名</th><th>尺寸</th><th>内容</th><th>判定</th></tr>
+  <tr><td>A01 拷贝.jpg</td><td class="num">1464×600</td><td>品牌主视觉 · スマートな鼻の印象に</td><td><span class="badge b-ok">合格</span></td></tr>
+  <tr><td>A02 拷贝.jpg</td><td class="num">1464×600</td><td>たった15分のケア習慣</td><td><span class="badge b-ok">合格</span></td></tr>
+  <tr><td>A03 拷贝.jpg</td><td class="num">1464×600</td><td>固定して形づける（鼻骨图解）</td><td><span class="badge b-warn">序号错位</span></td></tr>
+  <tr><td>A04 拷贝.jpg</td><td class="num">1464×600</td><td>こだわりの機能性</td><td><span class="badge b-warn">序号错位</span></td></tr>
+  <tr><td>A05 拷贝.jpg</td><td class="num">1464×600</td><td>ご使用ステップ</td><td><span class="badge b-ok">合格</span></td></tr>
+</table>
+
+<h3>手机端（5 张 · 1200×900 · 4:3 标准）</h3>
+<table>
+  <tr><th>文件名</th><th>尺寸</th><th>内容</th><th>判定</th></tr>
+  <tr><td>A01.jpg</td><td class="num">1200×900</td><td>品牌主视觉 · スマートな鼻の印象に</td><td><span class="badge b-ok">合格</span></td></tr>
+  <tr><td>A02.jpg</td><td class="num">1200×900</td><td>たった15分のケア習慣</td><td><span class="badge b-ok">合格</span></td></tr>
+  <tr><td>A03.jpg</td><td class="num">1200×900</td><td>こだわりの機能性</td><td><span class="badge b-warn">序号错位</span></td></tr>
+  <tr><td>A04.jpg</td><td class="num">1200×900</td><td>固定して形づける（鼻骨图解）</td><td><span class="badge b-warn">序号错位</span></td></tr>
+  <tr><td>A05.jpg</td><td class="num">1200×900</td><td>ご使用ステップ</td><td><span class="badge b-ok">合格</span></td></tr>
+</table>
+
+<div class="imgbox">
+  <img src="aplus-all-modules.jpg" alt="高级A+ 电脑端与手机端全模块对照">
+  <div class="cap">左：电脑端 5 张（1464×600）　右：手机端 5 张（1200×900）—— 注意第 3、4 屏内容左右互换</div>
+</div>
+
+<div class="grid2">
+  <div class="imgbox" style="margin:0">
+    <img src="aplus-pc-a03.jpg" alt="电脑端 A03">
+    <div class="cap">电脑端 A03 = 「固定して形づける」</div>
+  </div>
+  <div class="imgbox" style="margin:0">
+    <img src="aplus-mobile-a03.jpg" alt="手机端 A03">
+    <div class="cap">手机端 A03 = 「こだわりの機能性」</div>
+  </div>
+</div>
+
+<h3>整体效果图</h3>
+<div class="imgbox">
+  <img src="aplus-overall.jpg" alt="高级A+ 整体效果图">
+  <div class="cap">高级A+-整体效果图.jpg · 3504×5772 · 电脑端与手机端并排对照</div>
+</div>
+</div>
+
+<h2>四、问题清单</h2>
+
+<div class="issue p1">
+  <div class="t"><span>P1</span>A03 / A04 电脑端与手机端模块内容互换</div>
+  <p>
+    电脑端 <code>A03 拷贝</code> 是「固定して形づける」，手机端 <code>A03</code> 却是「こだわりの機能性」；
+    第 4 屏正好相反。亚马逊 A+ 上传时电脑端与手机端按<b>位置</b>配对，第 3、4 个模块会配错图。
+  </p>
+  <p>
+    成因判断：源 PSD 中电脑端画板命名带「拷贝」后缀（<code>A01 拷贝…A05 拷贝</code>），其排列顺序与手机端
+    <code>A01…A05</code> 不一致，工具按画板顺序原样导出，因此序号错位。属<b>源文件命名/排序问题</b>，非导出错误。
+  </p>
+  <p>
+    处理建议：把电脑端画板重命名去掉「拷贝」，或调整画板顺序使其与手机端一一对应，再重跑一次 A+ 模式。
+  </p>
+</div>
+
+<div class="issue">
+  <div class="t"><span>P2</span>旧批次 <code>01-交付\高级A+\手机端</code> 尺寸混乱，不可直接用</div>
+  <p>
+    该批 5 张中，<code>A01 拷贝.jpg</code> 为 <b>2098×900</b>（异常宽度），
+    <code>A02–A05 拷贝.jpg</code> 全部是 <b>1464×600</b>（这是电脑端尺寸，却落在手机端目录）。
+    与今日新批（统一 1200×900）明显不是同一套切图参数。
+  </p>
+  <p>处理建议：以今日新批为准，旧批建议归档，避免误上传。</p>
+</div>
+
+<div class="issue">
+  <div class="t"><span>P3</span>文件名残留「拷贝」字样</div>
+  <p>
+    电脑端 5 张均带「拷贝」。工具已能识别并剥离该后缀用于排序，但输出文件名仍保留原样。
+    上传亚马逊不受影响，若要求文件名整洁，可在导出后批量改名。
+  </p>
+</div>
+
+<h2>五、验收结论</h2>
+<div class="concl">
+  <ol>
+    <li><b>主副图（8 张）全部合格</b>：统一 1600×1600、1:1，画面完整无裁切，产品与日文文案均正常，可直接用于 listing 主图位。</li>
+    <li><b>高级A+ 今日新批尺寸全部合格</b>：电脑端 5×1464×600、手机端 5×1200×900，完全符合亚马逊 A+ 模块规范，画质与裁切正常，未发现内容被切边。</li>
+    <li><b>唯一阻断项是 A03/A04 序号错位</b>（P1），修好源画板命名或顺序后重导即可，其余无需返工。</li>
+    <li><b>旧批 <code>01-交付\高级A+</code> 尺寸不合规</b>（P2），请以新批替代，勿混用。</li>
+  </ol>
+  <p style="margin:16px 0 0;padding-top:14px;border-top:1px dashed var(--line);color:#3d465a">
+    <b>总判定：</b>主副图 <span class="badge b-ok">通过</span>　
+    高级A+ <span class="badge b-warn">有条件通过</span>（修 P1 后可交付）
+  </p>
+</div>
+
+<footer>报告由 WorkBuddy AI 生成 · 数据来源：逐文件 EXIF/像素尺寸实测 + 全模块视觉比对</footer>
+</div>
+</body>
+</html>

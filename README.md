@@ -93,6 +93,8 @@
 ![高级 A+ 整体效果图](docs/images/demo-aplus-overall.jpg)
 
 > 导出后怎么判断能不能交付？见 **[交付验收说明 · docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)**：尺寸规范、8 项检查清单、常见问题（含两端模块顺序错位的真实案例）。
+>
+> 真实项目的完整验收记录见 **[验收报告 · docs/reports/acceptance-report.md](docs/reports/acceptance-report.md)**（[网页版](docs/reports/acceptance-report.html)，下载后用浏览器打开）。
 
 ---
 
