@@ -23,6 +23,8 @@ Windows 显示缩略图，PSD 会额外写回兼容合成预览（不改变图�
 """
 
 import argparse
+import ctypes
+import platform
 import json
 import math
 import os
@@ -39,7 +41,7 @@ from types import SimpleNamespace
 from pathlib import Path
 
 APP_TITLE = "PSD / PSB 一键转 PNG · JPG"
-VERSION = "3.1"
+VERSION = "3.2"
 SUPPORTED_EXTS = {".psd", ".psb"}
 FORMATS = ("png", "jpg")
 
@@ -477,6 +479,77 @@ DEFAULT_SETTINGS = {
 
 SETTINGS_PATH = (Path(os.environ.get("APPDATA", tempfile.gettempdir())) /
                  "PSDTool" / "settings.json")
+DIAGNOSTIC_DIR = (Path.home() / "Documents" / "PSD Studio 诊断报告")
+ERROR_LOG = (Path(os.environ.get("LOCALAPPDATA", tempfile.gettempdir())) /
+             "PSDTool" / "logs" / "latest-error.log")
+
+
+def append_error_log(context, detail):
+    """持久化故障信息，便于同事把报告发给开发者。"""
+    try:
+        ERROR_LOG.parent.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        with ERROR_LOG.open("a", encoding="utf-8") as fh:
+            fh.write(f"\n[{stamp}] {context}\n{detail}\n")
+    except Exception:
+        pass
+
+
+def create_diagnostic_report():
+    """生成不含图片内容和密码的本机诊断报告。"""
+    DIAGNOSTIC_DIR.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    report = DIAGNOSTIC_DIR / f"PSD-Studio-诊断报告-{stamp}.txt"
+    executable = Path(sys.executable)
+    app_dir = executable.parent
+    lines = [
+        "PSD Studio 故障诊断报告",
+        "=" * 48,
+        f"生成时间：{time.strftime('%Y-%m-%d %H:%M:%S')}",
+        f"软件版本：{VERSION}",
+        f"Windows：{platform.platform()}",
+        f"Python：{platform.python_version()}",
+        f"运行方式：{'打包版 EXE' if getattr(sys, 'frozen', False) else '源码运行'}",
+        f"程序路径：{executable}",
+        f"程序目录存在：{app_dir.is_dir()}",
+        f"运行库目录存在：{(app_dir / '_internal').is_dir() if getattr(sys, 'frozen', False) else '源码模式'}",
+        f"设置文件：{SETTINGS_PATH}",
+        f"错误日志：{ERROR_LOG}",
+    ]
+    photoshop_state = "未检测到 Photoshop COM 注册信息"
+    if os.name == "nt":
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, r"Photoshop.Application"):
+                photoshop_state = "已检测到 Photoshop COM 注册信息"
+        except OSError:
+            pass
+    lines.append(f"Photoshop：{photoshop_state}")
+    try:
+        test_file = DIAGNOSTIC_DIR / ".write-test"
+        test_file.write_text("ok", encoding="utf-8")
+        test_file.unlink()
+        lines.append("诊断目录写入权限：正常")
+    except Exception as exc:
+        lines.append(f"诊断目录写入权限：失败（{exc}）")
+    if ERROR_LOG.exists():
+        try:
+            error_text = ERROR_LOG.read_text(encoding="utf-8", errors="replace")[-12000:]
+            lines.extend(["", "最近错误", "-" * 48, error_text])
+        except OSError as exc:
+            lines.append(f"读取错误日志失败：{exc}")
+    else:
+        lines.extend(["", "最近错误：暂无自动记录"])
+    lines.extend([
+        "", "常见处理建议", "-" * 48,
+        "1. 必须完整解压 ZIP，不能直接在压缩包内运行。",
+        "2. PSD/PSB 导出需要安装 Adobe Photoshop 桌面完整版。",
+        "3. Photoshop 卡住时，先关闭 Photoshop 和本工具后重试。",
+        "4. 将本报告发给开发者，不需要发送客户 PSD/PSB 原稿。",
+    ])
+    report.write_text("\n".join(str(x) for x in lines), encoding="utf-8-sig")
+    return report
+
 
 
 def normalize_settings(data):
@@ -1914,6 +1987,7 @@ class App:
     def report_callback_exception(self, exc_type, exc, tb):
         """记录 Tk 回调异常，避免拖放故障只表现为窗口消失。"""
         detail = "".join(traceback.format_exception(exc_type, exc, tb))
+        append_error_log("界面回调异常", detail)
         try:
             path = Path(tempfile.gettempdir()) / "psdtool_gui_error.log"
             path.write_text(detail, encoding="utf-8")
@@ -2673,6 +2747,7 @@ class App:
                 break
             except Exception as exc:
                 failed += 1
+                append_error_log(f"转换失败：{name}", traceback.format_exc())
                 msg = str(exc)
                 if "Photoshop" in msg or "COM" in msg.upper():
                     msg = "Photoshop 忙或无法读取文件：" + msg
@@ -2810,6 +2885,11 @@ class ModernApp(LegacyApp):
         ctk.CTkLabel(sidebar, text=f"版本  {VERSION}", text_color="#6b7280",
                      font=("Segoe UI", 10)).pack(side="bottom", anchor="w",
                                                    padx=22, pady=20)
+        ctk.CTkButton(
+            sidebar, text="!   故障诊断", anchor="w", height=38,
+            corner_radius=10, fg_color="transparent", hover_color="#1f2937",
+            text_color="#fbbf24", font=small, command=self.export_diagnostics).pack(
+                side="bottom", fill="x", padx=14, pady=(0, 2))
         ctk.CTkButton(
             sidebar, text="?   关于软件", anchor="w", height=38,
             corner_radius=10, fg_color="transparent", hover_color="#1f2937",
@@ -3080,6 +3160,22 @@ class ModernApp(LegacyApp):
             self.btn_go.configure(text="第 3 步：开始转换", fg_color="#2563eb",
                                   hover_color="#1d4ed8")
 
+    def export_diagnostics(self):
+        """生成可直接发给开发者的文本诊断报告。"""
+        try:
+            report = create_diagnostic_report()
+            self.log(f"√ 诊断报告已生成：{report}")
+            self.messagebox.showinfo(
+                "故障诊断",
+                "诊断报告已生成。\n\n请把这个 TXT 文件发给开发者：\n" + str(report))
+            try:
+                os.startfile(str(report.parent))
+            except OSError:
+                pass
+        except Exception as exc:
+            append_error_log("生成诊断报告失败", traceback.format_exc())
+            self.messagebox.showerror("故障诊断", f"生成报告失败：{exc}")
+
     def show_about(self):
         """显示面向普通用户的版本、版权、能力与运行要求。"""
         import customtkinter as ctk
@@ -3144,6 +3240,10 @@ class ModernApp(LegacyApp):
             command=lambda: webbrowser.open(
                 "https://github.com/paowangstudio/KeyShot-PSD-to-PNG"))\
             .pack(side="left")
+        ctk.CTkButton(
+            actions, text="导出诊断报告", width=140,
+            fg_color="#d97706", hover_color="#b45309",
+            command=self.export_diagnostics).pack(side="left", padx=10)
         ctk.CTkButton(actions, text="关闭", width=90,
                       fg_color="#64748b", hover_color="#475569",
                       command=win.destroy).pack(side="right")
