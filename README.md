@@ -411,7 +411,7 @@ psd-to-png/
 
 ## License & 声明
 
-[MIT](LICENSE) · Copyright (c) 2026 1187574340yangping-hash
+[MIT](LICENSE) · Copyright (c) 2026 paowangstudio
 
 Adobe、Photoshop、KeyShot 分别为其各自所有者的商标。本工具不随附、不修改、不分发 Photoshop，仅通过系统已注册的 COM 接口调用用户本机安装的软件；转换结果的准确性由本机 Photoshop 决定。使用本工具产生的图片请自行确认符合素材与平台规范。
 

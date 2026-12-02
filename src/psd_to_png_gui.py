@@ -3142,7 +3142,7 @@ class ModernApp(LegacyApp):
             actions, text="打开 GitHub 项目主页", width=180,
             fg_color="#2563eb", hover_color="#1d4ed8",
             command=lambda: webbrowser.open(
-                "https://github.com/1187574340yangping-hash/KeyShot-PSD-to-PNG"))\
+                "https://github.com/paowangstudio/KeyShot-PSD-to-PNG"))\
             .pack(side="left")
         ctk.CTkButton(actions, text="关闭", width=90,
                       fg_color="#64748b", hover_color="#475569",
