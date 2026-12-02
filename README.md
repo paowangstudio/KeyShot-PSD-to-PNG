@@ -1,5 +1,7 @@
 # PSD / PSB 一键转 PNG · JPG
 
+<img src="assets/brand-avatar-small.png" alt="炮王工作室" width="72" align="right">
+
 > 大画板、四周全是留白？拖进去立即转换，默认导出完整合成 JPG 和图层名称清单，并为 PSD 补写 Windows 缩略图。
 
 `Windows` · `Photoshop COM / ExtendScript` · `Python + CustomTkinter（v3）` · `MIT`
