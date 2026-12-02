@@ -453,7 +453,7 @@ def inherit_source_timestamp(src: Path, outputs):
 # 工作模式：key 用于持久化，display/value 用于界面，避免中文文案漂移。
 MODE_DEFS = (
     ("render", "渲染图片", "JPG 放源文件旁", "渲染图片（JPG 放源文件旁）"),
-    ("artboard", "主副图画板", "自动建立文件夹", "主副图画板（建立同名文件夹）"),
+    ("artboard", "主副图画板", "优先保存到 01-图片", "主副图画板（优先保存到 01-图片）"),
     ("aplus", "高级 A+", "电脑端 / 手机端", "高级 A+ 连屏（电脑端 / 手机端）"),
 )
 MODE_VALUES = {key: value for key, _, _, value in MODE_DEFS}
@@ -1380,6 +1380,18 @@ def selftest() -> int:
         folder_outputs = unique_outputs(src, ("jpg",), use_folder=True)
         check("主副图画板模式进入同名文件夹",
               folder_outputs["jpg"].parent.name == "NTT72-D")
+        project = d / "NTT164"
+        image_root = project / "01- 图片"
+        source_dir = project / "02- 模型源文件"
+        image_root.mkdir(parents=True)
+        source_dir.mkdir()
+        board_src = source_dir / "NTT164-B.psd"
+        check("主副图优先定位到项目 01- 图片",
+              project_export_root(board_src) == image_root)
+        fallback_src = d / "无01图片项目" / "主图.psd"
+        fallback_src.parent.mkdir()
+        check("找不到 01- 图片时回退源文件旁",
+              project_export_root(fallback_src) == fallback_src.parent)
         o3 = unique_outputs(src, ("jpg",))
         check("渲染模式只选 JPG 时不生成图层文本",
               set(o3) == {"jpg"})
@@ -1875,7 +1887,7 @@ class App:
                                   activebackground=C_PRIMARY_D)
             self.drop.configure(
                 text="↓\n把主副图 PSD / PSB 拖到这里\n"
-                     "自动建立源文件同名文件夹",
+                     "优先保存到 01-图片同名文件夹",
                 fg=C_PRIMARY, highlightbackground=C_BLUE_LINE)
         else:
             self.btn_go.configure(text="开始转换", bg=C_PRIMARY,
@@ -2616,7 +2628,10 @@ class App:
             self.ui(lambda name=name: self.update_stage(name, "connecting"))
             try:
                 if use_folder:
-                    directory = src.parent / src.stem
+                    # 主副图与高级 A+ 使用相同的项目归档规则：优先找到
+                    # 项目中的“01-图片”，再按 PSD/PSB 文件名建立结果文件夹。
+                    # 找不到 01-图片时才回退到源文件旁边。
+                    directory = project_export_root(src) / src.stem
                     produced_paths = convert_artboards(
                         src, directory,
                         progress_cb=lambda stage, name=name: self.ui(
@@ -2775,7 +2790,7 @@ class ModernApp(LegacyApp):
         self.mode_buttons = []
         mode_items = (
             ("渲染图片", "JPG 放在源文件旁", MODE_VALUES["render"], "▣"),
-            ("主副图画板", "自动建立同名文件夹", MODE_VALUES["artboard"], "▦"),
+            ("主副图画板", "优先保存到 01-图片", MODE_VALUES["artboard"], "▦"),
             ("高级 A+", "电脑端 / 手机端", MODE_VALUES["aplus"], "✦"),
         )
 
@@ -3010,7 +3025,7 @@ class ModernApp(LegacyApp):
                 ("导入画板源文件", "拖入或选择 PSD / PSB"),
                 ("确认画板与命名", "每个画板使用画板名称"),
                 ("开始转换", "自动逐画板导出 JPG"),
-                ("查看结果", "保存在源文件同名文件夹"),
+                ("查看结果", "优先 01-图片，否则源文件旁"),
             )
         else:
             step_color = "#2563eb"
@@ -3106,7 +3121,7 @@ class ModernApp(LegacyApp):
             "• 高级 A+：自动生成整体图、电脑端和手机端分图\n\n"
             "保存规则\n"
             "• 渲染 JPG 默认保存在源文件旁边\n"
-            "• 主副图保存在源文件同名文件夹\n"
+            "• 主副图优先保存到项目 01-图片的源文件同名文件夹\n"
             "• 高级 A+ 优先保存到项目 01-图片，找不到时保存到源文件旁\n\n"
             "运行要求\n"
             "• Windows 10 / 11 64 位；无需安装 Python\n"
