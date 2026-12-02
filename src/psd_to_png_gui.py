@@ -648,6 +648,7 @@ def _save_jpeg(image, path, quality=95):
 
 def split_a_plus_fixed(src: Path, output_root=None, quality=95):
     """按内置电脑/手机规格，把一张高级 A+ 连屏图从上到下无缝切开。"""
+    from PIL import Image
     src = Path(src)
     image = _open_rgb(src)
     try:
@@ -655,9 +656,25 @@ def split_a_plus_fixed(src: Path, output_root=None, quality=95):
             raise ValueError(
                 f"无法识别 {image.width}px 宽度；电脑端应为 1464px，手机端应为 1200px")
         height, prefix = A_PLUS_PRESETS[image.width]
-        if image.height % height:
-            raise ValueError(
-                f"{src.name} 高度 {image.height}px 不能被单屏高度 {height}px 整除")
+        remainder = image.height % height
+        if remainder:
+            # 设计稿常因画布设置在底部多出少量纯白留边（例如 6672=6600+72）。
+            # 白色余边直接去掉；余数内仍有内容时补白到完整一屏，避免丢图。
+            tail = image.crop((0, image.height - remainder,
+                               image.width, image.height))
+            try:
+                tail_is_white = all(low >= 248 for low, _high in tail.getextrema())
+            finally:
+                tail.close()
+            if tail_is_white and image.height > remainder:
+                adjusted = image.crop((0, 0, image.width,
+                                       image.height - remainder))
+            else:
+                padded_height = image.height + (height - remainder)
+                adjusted = Image.new("RGB", (image.width, padded_height), "white")
+                adjusted.paste(image, (0, 0))
+            image.close()
+            image = adjusted
         # Explicit output_root is the exact result folder. Without it, retain
         # the historical source-adjacent folder behavior for API compatibility.
         folder = Path(output_root) if output_root else src.parent / src.stem
@@ -1597,14 +1614,22 @@ def selftest() -> int:
                   len(mb_out) == 3 and all(s == (1200, 900) for s in mb_sizes),
                   str(mb_sizes))
 
-            bad_h = d / "bad.jpg"
-            _Image.new("RGB", (1464, 601), (0, 0, 0)).save(bad_h, "JPEG")
-            try:
-                split_a_plus_fixed(bad_h)
-                raised = False
-            except ValueError:
-                raised = True
-            check("高度不能整除时明确报错", raised)
+            extra_content = d / "extra-content.png"
+            _Image.new("RGB", (1464, 601), (0, 0, 0)).save(extra_content)
+            extra_out = split_a_plus_fixed(extra_content)
+            check("高度不能整除且余数有内容时补白为完整一屏",
+                  len(extra_out) == 2 and
+                  all(_Image.open(p).size == (1464, 600) for p in extra_out))
+
+            white_tail = d / "white-tail.png"
+            white_image = _Image.new("RGB", (1464, 1272), "white")
+            white_image.paste((20, 30, 40), (0, 0, 1464, 1200))
+            white_image.save(white_tail)
+            white_image.close()
+            white_out = split_a_plus_fixed(white_tail)
+            check("高度不能整除且余数为白边时自动裁掉白边",
+                  len(white_out) == 2 and
+                  all(_Image.open(p).size == (1464, 600) for p in white_out))
 
             # 参考目录：电脑端/电脑第一屏1.jpg(600) + 电脑第一屏2.jpg(600)
             ref = d / "ref"
