@@ -78,19 +78,19 @@
 
 ### 主副图画板输出
 
-![主副图画板导出样例](docs/images/demo-artboard.jpg)
+![主副图画板导出样例](docs/images/demo-artboard-spec.jpg)
 
 ### 高级 A+ 电脑端
 
-![高级 A+ 电脑端样例](docs/images/demo-aplus-pc.jpg)
+![高级 A+ 电脑端样例](docs/images/demo-aplus-pc-spec.jpg)
 
 ### 高级 A+ 手机端
 
-![高级 A+ 手机端样例](docs/images/demo-aplus-mobile.jpg)
+![高级 A+ 手机端样例](docs/images/demo-aplus-mobile-spec.jpg)
 
 ### 高级 A+ 整体效果图
 
-![高级 A+ 整体效果图](docs/images/demo-aplus-overall.jpg)
+![高级 A+ 整体效果图](docs/images/demo-aplus-overall-spec.jpg)
 
 > 导出后怎么判断能不能交付？见 **[交付验收说明 · docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)**：尺寸规范、8 项检查清单、常见问题（含两端模块顺序错位的真实案例）。
 >
@@ -376,7 +376,10 @@ psd-to-png/
 │   └── README.md                      ← 源码说明与构建参数
 └── docs/
     ├── DESIGN.md                      ← 17 条设计决策逐条展开
-    └── REVERSE_ENGINEERING.md          ← v1 元数据 / 字符串 / JS 模板原始证据
+    ├── ACCEPTANCE.md                  ← 交付验收说明：尺寸规范 / 检查清单 / 常见问题
+    ├── REVERSE_ENGINEERING.md          ← v1 元数据 / 字符串 / JS 模板原始证据
+    ├── images/                        ← README 用脱敏示意图 + acceptance 示例图
+    └── reports/                       ← 真实项目验收报告（md + html + 对照图）
 ```
 
 ---
