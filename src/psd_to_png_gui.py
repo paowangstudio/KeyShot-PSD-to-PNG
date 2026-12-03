@@ -3341,8 +3341,13 @@ class ModernApp(LegacyApp):
                         and not p.name.endswith("任务验收预览.jpg")
                         and not p.name.endswith("完成效果图.jpg")]
 
+            def endpoint(folder, names):
+                return next((folder / name for name in names
+                             if (folder / name).is_dir()), None)
+
             def kind(folder):
-                if (folder / "电脑端").is_dir() and (folder / "手机端").is_dir():
+                if (endpoint(folder, ("电脑端", "电脑")) and
+                        endpoint(folder, ("手机端", "手机"))):
                     return "dual"
                 if files(folder / "主副图") or files(folder):
                     return "grid"
@@ -3358,8 +3363,10 @@ class ModernApp(LegacyApp):
                 mode = kind(model)
                 gap = 20
                 if mode == "dual":
-                    pc = [Image.open(p).convert("RGB") for p in files(model / "电脑端")]
-                    mb = [Image.open(p).convert("RGB") for p in files(model / "手机端")]
+                    pc_dir = endpoint(model, ("电脑端", "电脑"))
+                    mb_dir = endpoint(model, ("手机端", "手机"))
+                    pc = [Image.open(p).convert("RGB") for p in files(pc_dir)]
+                    mb = [Image.open(p).convert("RGB") for p in files(mb_dir)]
                     if not pc and not mb:
                         continue
                     column_gap = 20
