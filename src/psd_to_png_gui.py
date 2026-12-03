@@ -2991,7 +2991,7 @@ class ModernApp(LegacyApp):
         sidebar.grid(row=0, column=0, sticky="nsew")
         sidebar.grid_propagate(False)
         try:
-            from PIL import Image
+            from PIL import Image, ImageDraw, ImageFont
             self.brand_icon = ctk.CTkImage(
                 light_image=Image.open(resource_path("assets/app_icon.png")),
                 dark_image=Image.open(resource_path("assets/app_icon.png")),
@@ -3326,7 +3326,7 @@ class ModernApp(LegacyApp):
                                   hover_color="#1d4ed8")
 
     def generate_task_preview(self):
-        """每个型号文件夹单独生成一张无标题的电脑端/手机端验收拼图。"""
+        """每个型号单独生成电脑端/手机端拼图，顶部标注父级型号文件夹名。"""
         try:
             from PIL import Image
             root = self.filedialog.askdirectory(
@@ -3354,17 +3354,24 @@ class ModernApp(LegacyApp):
                     continue
                 pc = [Image.open(p).convert("RGB") for p in pc_files]
                 mb = [Image.open(p).convert("RGB") for p in mb_files]
-                gap, column_gap = 20, 20
+                gap, column_gap, header_height = 20, 20, 82
                 pc_width = max((im.width for im in pc), default=0)
                 mb_width = max((im.width for im in mb), default=0)
                 pc_height = sum(im.height for im in pc) + gap * max(0, len(pc) - 1)
                 mb_height = sum(im.height for im in mb) + gap * max(0, len(mb) - 1)
                 canvas = Image.new("RGB", (pc_width + column_gap + mb_width,
-                                           max(pc_height, mb_height)), "white")
-                y = 0
+                                           header_height + max(pc_height, mb_height)),
+                                   "white")
+                draw = ImageDraw.Draw(canvas)
+                draw.rectangle((0, 0, canvas.width, header_height),
+                               fill=(15, 23, 42))
+                folder_font = ImageFont.truetype(
+                    r"C:\Windows\Fonts\msyhbd.ttc", 38)
+                draw.text((28, 16), model.name, font=folder_font, fill="white")
+                y = header_height
                 for im in pc:
                     canvas.paste(im, (0, y)); y += im.height + gap; im.close()
-                y = 0
+                y = header_height
                 for im in mb:
                     canvas.paste(im, (pc_width + column_gap, y))
                     y += im.height + gap; im.close()
