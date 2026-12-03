@@ -3361,7 +3361,8 @@ class ModernApp(LegacyApp):
             generated = []
             for model in candidates:
                 mode = kind(model)
-                gap = 0
+                # 固定保留轻微留白，避免多张效果图完全黏连；图片本身仍铺满列宽。
+                gap = 20
                 if mode == "dual":
                     pc_dir = endpoint(model, ("电脑端", "电脑"))
                     mb_dir = endpoint(model, ("手机端", "手机"))
@@ -3369,7 +3370,7 @@ class ModernApp(LegacyApp):
                     mb = [Image.open(p).convert("RGB") for p in files(mb_dir)]
                     if not pc and not mb:
                         continue
-                    column_gap = 0
+                    column_gap = 20
                     pc_width = max((im.width for im in pc), default=0)
                     mb_width = max((im.width for im in mb), default=0)
                     pc_height = sum(im.height for im in pc) + gap * max(0, len(pc) - 1)
