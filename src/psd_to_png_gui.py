@@ -3192,7 +3192,7 @@ class ModernApp(LegacyApp):
             border_color="#cbd5e1", text_color="#334155",
             command=self.open_output_dir, state="disabled")
         self.btn_task_preview = ctk.CTkButton(
-            actions, text="生成任务预览", width=118, height=38, corner_radius=10,
+            actions, text="任务预览拼图", width=118, height=38, corner_radius=10,
             fg_color="#0f766e", hover_color="#115e59", text_color="white",
             command=self.generate_task_preview)
         for widget in (self.btn_files, self.btn_folder, self.btn_clear, self.btn_stop):
@@ -3246,11 +3246,8 @@ class ModernApp(LegacyApp):
         aplus = mode.startswith("高级 A+")
         artboard = mode.startswith("主副图画板")
         if hasattr(self, "btn_task_preview"):
-            if aplus:
-                self.btn_task_preview.pack(side="right", padx=(0, 8),
-                                           before=self.btn_open_dir)
-            else:
-                self.btn_task_preview.pack_forget()
+            self.btn_task_preview.pack(side="right", padx=(0, 8),
+                                       before=self.btn_open_dir)
         if aplus:
             step_color = "#7c3aed"
             step_texts = (
@@ -3326,68 +3323,106 @@ class ModernApp(LegacyApp):
                                   hover_color="#1d4ed8")
 
     def generate_task_preview(self):
-        """每个型号单独生成电脑端/手机端拼图，顶部标注父级型号文件夹名。"""
+        """通用任务拼图：A+ 双列；主副图/普通图片自动网格；标注父级名。"""
         try:
-            from PIL import Image
+            from PIL import Image, ImageDraw, ImageFont
             root = self.filedialog.askdirectory(
-                title="选择一个型号文件夹，或包含多个型号的总文件夹")
+                title="选择一个任务文件夹，或包含多个型号的总文件夹")
             if not root:
                 return
             root = Path(root)
-            if (root / "电脑端").is_dir() and (root / "手机端").is_dir():
-                candidates = [root]
-            else:
-                candidates = [p for p in sorted(root.iterdir()) if p.is_dir() and
-                              (p / "电脑端").is_dir() and (p / "手机端").is_dir()]
-            if not candidates:
-                raise ValueError("没有找到同时包含‘电脑端’和‘手机端’的型号文件夹")
+            valid_exts = {".jpg", ".jpeg", ".png", ".webp"}
 
-            valid_exts = {".jpg", ".jpeg", ".png"}
+            def files(folder):
+                if not folder.is_dir():
+                    return []
+                return [p for p in sorted(folder.iterdir(), key=lambda p: p.name)
+                        if p.is_file() and p.suffix.lower() in valid_exts
+                        and p.name != "任务验收预览.jpg"]
+
+            def kind(folder):
+                if (folder / "电脑端").is_dir() and (folder / "手机端").is_dir():
+                    return "dual"
+                if files(folder / "主副图") or files(folder):
+                    return "grid"
+                return None
+
+            candidates = [root] if kind(root) else [
+                p for p in sorted(root.iterdir()) if p.is_dir() and kind(p)]
+            if not candidates:
+                raise ValueError("没有找到可拼接的图片，或电脑端/手机端、主副图文件夹")
+
+            font_path = r"C:\Windows\Fonts\msyhbd.ttc"
+            folder_font = ImageFont.truetype(font_path, 38)
             generated = []
             for model in candidates:
-                def files(folder):
-                    return [p for p in sorted(folder.iterdir(), key=lambda p: p.name)
-                            if p.is_file() and p.suffix.lower() in valid_exts]
-                pc_files = files(model / "电脑端")
-                mb_files = files(model / "手机端")
-                if not pc_files and not mb_files:
-                    continue
-                pc = [Image.open(p).convert("RGB") for p in pc_files]
-                mb = [Image.open(p).convert("RGB") for p in mb_files]
-                gap, column_gap, header_height = 20, 20, 82
-                pc_width = max((im.width for im in pc), default=0)
-                mb_width = max((im.width for im in mb), default=0)
-                pc_height = sum(im.height for im in pc) + gap * max(0, len(pc) - 1)
-                mb_height = sum(im.height for im in mb) + gap * max(0, len(mb) - 1)
-                canvas = Image.new("RGB", (pc_width + column_gap + mb_width,
-                                           header_height + max(pc_height, mb_height)),
-                                   "white")
+                mode = kind(model)
+                header_height, gap = 82, 20
+                if mode == "dual":
+                    pc = [Image.open(p).convert("RGB") for p in files(model / "电脑端")]
+                    mb = [Image.open(p).convert("RGB") for p in files(model / "手机端")]
+                    if not pc and not mb:
+                        continue
+                    column_gap = 20
+                    pc_width = max((im.width for im in pc), default=0)
+                    mb_width = max((im.width for im in mb), default=0)
+                    pc_height = sum(im.height for im in pc) + gap * max(0, len(pc) - 1)
+                    mb_height = sum(im.height for im in mb) + gap * max(0, len(mb) - 1)
+                    canvas = Image.new(
+                        "RGB", (pc_width + column_gap + mb_width,
+                                header_height + max(pc_height, mb_height)), "white")
+                    y = header_height
+                    for im in pc:
+                        canvas.paste(im, (0, y)); y += im.height + gap; im.close()
+                    y = header_height
+                    for im in mb:
+                        canvas.paste(im, (pc_width + column_gap, y))
+                        y += im.height + gap; im.close()
+                else:
+                    source = model / "主副图" if files(model / "主副图") else model
+                    pictures = [Image.open(p).convert("RGB") for p in files(source)]
+                    if not pictures:
+                        continue
+                    columns = min(3, len(pictures))
+                    cell_width = min(1600, max(im.width for im in pictures))
+                    prepared = []
+                    for im in pictures:
+                        if im.width > cell_width:
+                            height = round(im.height * cell_width / im.width)
+                            resized = im.resize((cell_width, height), Image.Resampling.LANCZOS)
+                            im.close(); im = resized
+                        prepared.append(im)
+                    rows = []
+                    for start in range(0, len(prepared), columns):
+                        row = prepared[start:start + columns]
+                        rows.append((row, max(im.height for im in row)))
+                    width = columns * cell_width + gap * (columns - 1)
+                    height = header_height + sum(h for _, h in rows) + gap * max(0, len(rows) - 1)
+                    canvas = Image.new("RGB", (width, height), "white")
+                    y = header_height
+                    for row, row_height in rows:
+                        for column, im in enumerate(row):
+                            x = column * (cell_width + gap) + (cell_width - im.width) // 2
+                            canvas.paste(im, (x, y + (row_height - im.height) // 2))
+                            im.close()
+                        y += row_height + gap
+
                 draw = ImageDraw.Draw(canvas)
-                draw.rectangle((0, 0, canvas.width, header_height),
-                               fill=(15, 23, 42))
-                folder_font = ImageFont.truetype(
-                    r"C:\Windows\Fonts\msyhbd.ttc", 38)
+                draw.rectangle((0, 0, canvas.width, header_height), fill=(15, 23, 42))
                 draw.text((28, 16), model.name, font=folder_font, fill="white")
-                y = header_height
-                for im in pc:
-                    canvas.paste(im, (0, y)); y += im.height + gap; im.close()
-                y = header_height
-                for im in mb:
-                    canvas.paste(im, (pc_width + column_gap, y))
-                    y += im.height + gap; im.close()
                 output = model / "任务验收预览.jpg"
                 canvas.save(output, "JPEG", quality=92, optimize=True, subsampling=0)
-                canvas.close()
-                generated.append(output)
+                canvas.close(); generated.append(output)
+
             if not generated:
-                raise ValueError("电脑端、手机端文件夹中没有可拼接的 JPG / PNG")
+                raise ValueError("所选目录中没有可拼接的 JPG / PNG / WEBP")
             self.output_dirs = sorted({p.parent for p in generated})
             self.btn_open_dir.configure(state="normal")
-            self.status.set(f"已为 {len(generated)} 个型号分别生成任务验收预览")
+            self.status.set(f"已为 {len(generated)} 个文件夹分别生成任务验收预览")
             os.startfile(str(generated[0].parent))
         except Exception as exc:
             append_error_log("生成任务预览失败", traceback.format_exc())
-            self.messagebox.showerror("生成任务预览", f"生成失败：{exc}")
+            self.messagebox.showerror("任务预览拼图", f"生成失败：{exc}")
 
     def export_diagnostics(self):
         """生成可直接发给开发者的文本诊断报告。"""
