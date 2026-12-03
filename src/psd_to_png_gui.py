@@ -3361,8 +3361,10 @@ class ModernApp(LegacyApp):
             generated = []
             for model in candidates:
                 mode = kind(model)
-                # 固定保留轻微留白，避免多张效果图完全黏连；图片本身仍铺满列宽。
-                gap = 20
+                # 图片完整等比缩放；四周和图片之间都保留固定留白，避免贴边
+                # 后在预览器中产生“主图被裁切”的视觉误判。
+                gap = 40
+                padding = 40
                 if mode == "dual":
                     pc_dir = endpoint(model, ("电脑端", "电脑"))
                     mb_dir = endpoint(model, ("手机端", "手机"))
@@ -3370,20 +3372,20 @@ class ModernApp(LegacyApp):
                     mb = [Image.open(p).convert("RGB") for p in files(mb_dir)]
                     if not pc and not mb:
                         continue
-                    column_gap = 20
+                    column_gap = gap
                     pc_width = max((im.width for im in pc), default=0)
                     mb_width = max((im.width for im in mb), default=0)
                     pc_height = sum(im.height for im in pc) + gap * max(0, len(pc) - 1)
                     mb_height = sum(im.height for im in mb) + gap * max(0, len(mb) - 1)
                     canvas = Image.new(
-                        "RGB", (pc_width + column_gap + mb_width,
-                                max(pc_height, mb_height)), "white")
-                    y = 0
+                        "RGB", (padding * 2 + pc_width + column_gap + mb_width,
+                                padding * 2 + max(pc_height, mb_height)), "white")
+                    y = padding
                     for im in pc:
-                        canvas.paste(im, (0, y)); y += im.height + gap; im.close()
-                    y = 0
+                        canvas.paste(im, (padding, y)); y += im.height + gap; im.close()
+                    y = padding
                     for im in mb:
-                        canvas.paste(im, (pc_width + column_gap, y))
+                        canvas.paste(im, (padding + pc_width + column_gap, y))
                         y += im.height + gap; im.close()
                 else:
                     source = model / "主副图" if files(model / "主副图") else model
@@ -3405,13 +3407,13 @@ class ModernApp(LegacyApp):
                     for start in range(0, len(prepared), columns):
                         row = prepared[start:start + columns]
                         rows.append((row, max(im.height for im in row)))
-                    width = columns * cell_width + gap * (columns - 1)
-                    height = sum(h for _, h in rows) + gap * max(0, len(rows) - 1)
+                    width = padding * 2 + columns * cell_width + gap * (columns - 1)
+                    height = padding * 2 + sum(h for _, h in rows) + gap * max(0, len(rows) - 1)
                     canvas = Image.new("RGB", (width, height), "white")
-                    y = 0
+                    y = padding
                     for row, row_height in rows:
                         for column, im in enumerate(row):
-                            x = column * (cell_width + gap) + (cell_width - im.width) // 2
+                            x = padding + column * (cell_width + gap) + (cell_width - im.width) // 2
                             canvas.paste(im, (x, y + (row_height - im.height) // 2))
                             im.close()
                         y += row_height + gap
