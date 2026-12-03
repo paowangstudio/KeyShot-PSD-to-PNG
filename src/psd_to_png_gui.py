@@ -3040,17 +3040,10 @@ class ModernApp(LegacyApp):
             text_color="#fbbf24", font=small, command=self.export_diagnostics).pack(
                 side="bottom", fill="x", padx=14, pady=(0, 2))
         ctk.CTkButton(
-            sidebar, text="?   关于软件", anchor="w", height=38,
+            sidebar, text="♥   关于与支持", anchor="w", height=42,
             corner_radius=10, fg_color="transparent", hover_color="#1f2937",
-            text_color="#9ca3af", font=small, command=self.show_about).pack(
-                side="bottom", fill="x", padx=14, pady=(0, 2))
-        ctk.CTkButton(
-            sidebar, text="♥   支持作者", anchor="w", height=38,
-            corner_radius=10, fg_color="transparent", hover_color="#1f2937",
-            text_color="#34d399", font=small,
-            command=lambda: webbrowser.open(
-                "https://github.com/paowangstudio/KeyShot-PSD-to-PNG/blob/main/SUPPORT.md"))\
-            .pack(side="bottom", fill="x", padx=14, pady=(0, 2))
+            text_color="#34d399", font=small, command=self.show_about).pack(
+                side="bottom", fill="x", padx=14, pady=(0, 4))
 
         # 主工作区
         main = ctk.CTkFrame(self.root, corner_radius=0, fg_color="#eef2f7")
@@ -3352,7 +3345,7 @@ class ModernApp(LegacyApp):
 
         win = ctk.CTkToplevel(self.root)
         self._about_win = win
-        win.title("关于 PSD Studio")
+        win.title("关于与支持 · PSD Studio")
         win.geometry("590x560")
         win.resizable(False, False)
         win.configure(fg_color="#eef2f7")
@@ -3364,7 +3357,7 @@ class ModernApp(LegacyApp):
                      font=("Segoe UI", 24, "bold")).pack(
                          anchor="w", padx=26, pady=(20, 2))
         ctk.CTkLabel(
-            header, text=f"PSD / PSB 一键导图工具  ·  v{VERSION}",
+            header, text=f"关于与支持  ·  PSD / PSB 一键导图工具  ·  v{VERSION}",
             text_color="#93c5fd", font=("Microsoft YaHei UI", 12)).pack(
                 anchor="w", padx=26, pady=(0, 20))
 
@@ -3396,21 +3389,17 @@ class ModernApp(LegacyApp):
         actions = ctk.CTkFrame(win, fg_color="transparent")
         actions.pack(fill="x", padx=22, pady=(0, 18))
         ctk.CTkButton(
-            actions, text="打开 GitHub 项目主页", width=180,
+            actions, text="GitHub 项目主页", width=160,
             fg_color="#2563eb", hover_color="#1d4ed8",
             command=lambda: webbrowser.open(
                 "https://github.com/paowangstudio/KeyShot-PSD-to-PNG"))\
             .pack(side="left")
         ctk.CTkButton(
-            actions, text="导出诊断报告", width=140,
-            fg_color="#d97706", hover_color="#b45309",
-            command=self.export_diagnostics).pack(side="left", padx=10)
-        ctk.CTkButton(
-            actions, text="支持作者", width=100,
+            actions, text="微信打赏 / 支持作者", width=150,
             fg_color="#16a34a", hover_color="#15803d",
             command=lambda: webbrowser.open(
                 "https://github.com/paowangstudio/KeyShot-PSD-to-PNG/blob/main/SUPPORT.md"))\
-            .pack(side="left")
+            .pack(side="left", padx=10)
         ctk.CTkButton(actions, text="关闭", width=90,
                       fg_color="#64748b", hover_color="#475569",
                       command=win.destroy).pack(side="right")
