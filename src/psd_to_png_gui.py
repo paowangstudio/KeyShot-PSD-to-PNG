@@ -74,6 +74,39 @@ def project_export_root(source: Path) -> Path:
     return start
 
 
+def prepare_result_directory(destination: Path):
+    """清空旧结果；被资源管理器/看图软件占用时自动改用新目录。
+
+    返回 ``(实际目录, 提示文本)``。这样单个被锁定的旧 JPG 不会让整份
+    大型 PSD/PSB 在渲染完成后失败，也不会强行结束用户正在使用的程序。
+    """
+    destination = Path(destination)
+    if destination.exists():
+        last_error = None
+        for _attempt in range(3):
+            try:
+                shutil.rmtree(destination)
+                last_error = None
+                break
+            except OSError as exc:
+                last_error = exc
+                time.sleep(0.35)
+        if last_error is not None:
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            fallback = destination.with_name(
+                f"{destination.name}-新导出-{stamp}")
+            counter = 2
+            while fallback.exists():
+                fallback = destination.with_name(
+                    f"{destination.name}-新导出-{stamp}-{counter}")
+                counter += 1
+            fallback.mkdir(parents=True)
+            return fallback, (
+                f"原结果文件夹正被其他程序占用，已自动改存：{fallback}")
+    destination.mkdir(parents=True, exist_ok=True)
+    return destination, None
+
+
 def resource_path(relative: str) -> Path:
     """返回开发环境或 PyInstaller 冻结包内的资源路径。"""
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
@@ -1057,50 +1090,97 @@ def split_a_plus_by_artboards(src, boards, output_root=None, quality=95):
       - 高度非整数倍时整屏数 + 余数超过半屏补一屏，避免 round 在 .5 处漏切。
     返回输出文件列表；画板列表无效时返回空列表，由调用方回退。
     """
-    from PIL import Image
+    from PIL import Image, ImageStat
     if not boards:
         return []
 
-    # 按 x0 排序后找最大相邻间隙作为电脑端 / 手机端的列分界。
-    xs = sorted({b[1] for b in boards})
-    if len(xs) < 2:
-        return []
-    gaps = [(xs[i + 1] - xs[i], (xs[i] + xs[i + 1]) / 2.0)
-            for i in range(len(xs) - 1)]
-    gap, split_x = max(gaps, key=lambda item: item[0])
-    if gap < 300:  # 未形成明显两列，交给回退逻辑按参考命名处理
-        return []
-    pc_boards = [b for b in boards if b[1] <= split_x]
-    mb_boards = [b for b in boards if b[1] > split_x]
+    # 混合设计稿可能同时放着主副图、电脑端 A+ 和手机端 A+。
+    # 优先按亚马逊画板宽度分类，避免仅按左右位置把 1280×1600 主副图
+    # 误判为电脑端，并把真正的 A+ 画板裁成白图。
+    tolerance = 4
+    square_boards = [b for b in boards
+                     if abs((b[3] - b[1]) - (b[4] - b[2])) <= tolerance]
+    pc_boards = [b for b in boards
+                 if b not in square_boards
+                 and abs((b[3] - b[1]) - 1464) <= tolerance]
+    mb_boards = [b for b in boards
+                 if b not in square_boards
+                 and abs((b[3] - b[1]) - 1200) <= tolerance]
+    if not pc_boards or not mb_boards:
+        # 老文件没有标准画板宽度时，保留按列位置识别的兼容回退。
+        xs = sorted({b[1] for b in boards})
+        if len(xs) < 2:
+            return []
+        gaps = [(xs[i + 1] - xs[i], (xs[i] + xs[i + 1]) / 2.0)
+                for i in range(len(xs) - 1)]
+        gap, split_x = max(gaps, key=lambda item: item[0])
+        if gap < 300:
+            return []
+        pc_boards = [b for b in boards if b[1] <= split_x]
+        mb_boards = [b for b in boards if b[1] > split_x]
     if not pc_boards or not mb_boards:
         return []
 
     image = _open_rgb(src)
     outputs = []
     try:
-        for folder, items, tile_h in (
-            ("电脑端", pc_boards, 600), ("手机端", mb_boards, 900)):
+        # Photoshop 画板坐标可以从负数开始。完整合成 JPG 会把文档左上角
+        # 平移到 (0, 0)，因此需要把画板坐标同步平移；否则最上/最左画板
+        # 会裁到空白区域。最右、最下画板边界与合成图尺寸可确定该偏移。
+        offset_x = image.width - max(b[3] for b in boards)
+        offset_y = image.height - max(b[4] for b in boards)
+        categories = []
+        if square_boards:
+            categories.append(("主副图", square_boards, None))
+        categories.extend((
+            ("电脑端", pc_boards, 600),
+            ("手机端", mb_boards, 900),
+        ))
+        for folder, items, tile_h in categories:
             # 从上到下按 y 排序，与人工浏览顺序一致。
             items = sorted(items, key=lambda b: b[2])
             used = {}
-            for name, x0, y0, x1, y1 in items:
+            for item_index, (name, x0, y0, x1, y1) in enumerate(items, 1):
+                x0 += offset_x
+                x1 += offset_x
+                y0 += offset_y
+                y1 += offset_y
+                x0 = max(0, x0)
+                y0 = max(0, y0)
                 x1 = min(x1, image.width)
                 y1 = min(y1, image.height)
                 height = y1 - y0
                 if height <= 0:
                     continue
+                current_tile_h = height if tile_h is None else tile_h
                 # 整屏数 + 余数超过半屏补一屏：替代 round，
                 # 避免 1500/600=2.5 被 round 成 2 屏而漏掉半屏内容。
-                screens = max(1, int(math.floor(height / tile_h)))
-                if height - screens * tile_h >= tile_h * 0.5:
+                screens = max(1, int(math.floor(height / current_tile_h)))
+                if height - screens * current_tile_h >= current_tile_h * 0.5:
                     screens += 1
                 for i in range(screens):
-                    top = y0 + i * tile_h
-                    bottom = min(y1, top + tile_h)
-                    if bottom - top < tile_h * 0.5:
+                    top = y0 + i * current_tile_h
+                    bottom = min(y1, top + current_tile_h)
+                    if bottom - top < current_tile_h * 0.5:
                         continue
                     tile = image.crop((x0, top, x1, bottom))
+                    # 混合画板文件里常保留暂未制作的纯白占位画板。它们不属于
+                    # 可验收结果，自动跳过；有产品内容的白底主图仍会保留。
+                    probe = tile.resize((32, 32))
+                    try:
+                        stat = ImageStat.Stat(probe.convert("RGB"))
+                        blank = (max(stat.stddev) < 0.8
+                                 and min(stat.mean) > 250)
+                    finally:
+                        probe.close()
+                    if blank:
+                        tile.close()
+                        continue
                     label = _safe_artboard_name(name)
+                    # 部分 Photoshop/ExtendScript 版本会把中文画板名写成
+                    # U+FFFD 替换字符；不要把乱码带到交付文件名中。
+                    if "\ufffd" in label:
+                        label = "%s%d" % (folder, item_index)
                     # 第一屏画板拆两屏时，沿用“电脑第一屏1/2”“手机第一屏1/2”。
                     if "第一屏" in label and screens > 1:
                         prefix = "电脑" if folder == "电脑端" else "手机"
@@ -1592,6 +1672,15 @@ def selftest() -> int:
         from PIL import Image as _Image
         with tempfile.TemporaryDirectory(prefix="psdtool_aplus_") as td:
             d = Path(td)
+            old_result = d / "old-result"
+            old_result.mkdir()
+            (old_result / "stale.jpg").write_bytes(b"old")
+            prepared, notice = prepare_result_directory(old_result)
+            check("高级A+开始前安全清理旧结果目录",
+                  prepared == old_result and prepared.is_dir()
+                  and not (prepared / "stale.jpg").exists()
+                  and notice is None)
+
             pc = d / "电脑首页.jpg"
             _Image.new("RGB", (1464, 1200), (200, 100, 50)).save(pc, "JPEG")
             pc_out = split_a_plus_fixed(pc, quality=90)
@@ -1630,6 +1719,31 @@ def selftest() -> int:
             check("高度不能整除且余数为白边时自动裁掉白边",
                   len(white_out) == 2 and
                   all(_Image.open(p).size == (1464, 600) for p in white_out))
+
+            # 混合画板：正方形归主副图，标准宽度归电脑/手机 A+；
+            # 同时验证 Photoshop 负画板坐标在合成图中的平移。
+            mixed = d / "mixed-artboards.png"
+            mixed_image = _Image.new("RGB", (3200, 900), "white")
+            mixed_image.paste((230, 20, 20), (0, 0, 400, 400))
+            mixed_image.paste((20, 180, 20), (450, 0, 1914, 600))
+            mixed_image.paste((20, 20, 210), (2000, 0, 3200, 900))
+            mixed_image.save(mixed)
+            mixed_image.close()
+            mixed_boards = [
+                ("主图", -100, -50, 300, 350),
+                ("电脑A+", 350, -50, 1814, 550),
+                ("手机A+", 1900, -50, 3100, 850),
+            ]
+            mixed_root = d / "mixed-output"
+            mixed_out = split_a_plus_by_artboards(
+                mixed, mixed_boards, mixed_root, quality=90)
+            mixed_rel = sorted(str(p.relative_to(mixed_root)) for p in mixed_out)
+            check("按画板尺寸自动识别主副图/电脑A+/手机A+并校正坐标",
+                  len(mixed_out) == 3
+                  and any(s.startswith("主副图") for s in mixed_rel)
+                  and any(s.startswith("电脑端") for s in mixed_rel)
+                  and any(s.startswith("手机端") for s in mixed_rel),
+                  str(mixed_rel))
 
             # 参考目录：电脑端/电脑第一屏1.jpg(600) + 电脑第一屏2.jpg(600)
             ref = d / "ref"
@@ -2353,11 +2467,13 @@ class App:
                     export_root = project_export_root(Path(src))
                     if destination_root.resolve().parent != export_root.resolve():
                         raise ValueError("输出目录校验失败，已停止替换旧结果")
-                    if destination_root.exists():
-                        shutil.rmtree(destination_root)
+                    destination_root, occupied_notice = prepare_result_directory(
+                        destination_root)
+                    if occupied_notice:
+                        self.log("! " + occupied_notice)
+                        self.ui(lambda message=occupied_notice: status.set(message))
 
                     # 除了电脑端/手机端分图，结果文件夹根目录始终保留完整大图。
-                    destination_root.mkdir(parents=True, exist_ok=True)
                     overall = destination_root / f"{source_stem}-整体效果图.jpg"
                     if work.suffix.lower() in {".jpg", ".jpeg"}:
                         shutil.copy2(work, overall)
@@ -3164,8 +3280,13 @@ class ModernApp(LegacyApp):
         for item in self.conflict_controls:
             item.configure(state="disabled" if (aplus or artboard) else "normal")
         if hasattr(self, "cb_png"):
-            self.cb_png.configure(state="disabled" if (aplus or artboard) else "normal")
-            self.cb_jpg.configure(state="disabled" if (aplus or artboard) else "normal")
+            fixed_jpg = aplus or artboard
+            self.cb_png.configure(
+                state="disabled" if fixed_jpg else "normal",
+                text="PNG（该模式固定 JPG）" if fixed_jpg else "PNG 透明")
+            self.cb_jpg.configure(
+                state="disabled" if fixed_jpg else "normal",
+                text="JPG（该模式固定输出）" if fixed_jpg else "JPG 最高质量")
         if artboard:
             self.var_png.set(False)
             self.var_jpg.set(True)
