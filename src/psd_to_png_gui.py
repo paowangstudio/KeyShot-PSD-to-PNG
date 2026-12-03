@@ -3191,10 +3191,15 @@ class ModernApp(LegacyApp):
             fg_color="#ffffff", hover_color="#f1f5f9", border_width=1,
             border_color="#cbd5e1", text_color="#334155",
             command=self.open_output_dir, state="disabled")
+        self.btn_task_preview = ctk.CTkButton(
+            actions, text="生成任务预览", width=118, height=38, corner_radius=10,
+            fg_color="#0f766e", hover_color="#115e59", text_color="white",
+            command=self.generate_task_preview)
         for widget in (self.btn_files, self.btn_folder, self.btn_clear, self.btn_stop):
             widget.pack(side="left", padx=(0, 8))
         self.btn_go.pack(side="right")
         self.btn_open_dir.pack(side="right", padx=(0, 8))
+        self.btn_task_preview.pack(side="right", padx=(0, 8))
 
         status_card = ctk.CTkFrame(content, corner_radius=16, fg_color="#ffffff",
                                    border_width=1, border_color="#e2e8f0")
@@ -3240,6 +3245,12 @@ class ModernApp(LegacyApp):
                              text_color="white" if selected else "#d1d5db")
         aplus = mode.startswith("高级 A+")
         artboard = mode.startswith("主副图画板")
+        if hasattr(self, "btn_task_preview"):
+            if aplus:
+                self.btn_task_preview.pack(side="right", padx=(0, 8),
+                                           before=self.btn_open_dir)
+            else:
+                self.btn_task_preview.pack_forget()
         if aplus:
             step_color = "#7c3aed"
             step_texts = (
@@ -3313,6 +3324,91 @@ class ModernApp(LegacyApp):
             self.btn_files.configure(text="第 1 步：选择文件")
             self.btn_go.configure(text="第 3 步：开始转换", fg_color="#2563eb",
                                   hover_color="#1d4ed8")
+
+    def generate_task_preview(self):
+        """把一个或多个型号的电脑端/手机端结果拼成任务验收长图。"""
+        try:
+            from PIL import Image, ImageDraw, ImageFont
+            root = self.filedialog.askdirectory(
+                title="选择包含型号文件夹的总目录（内含电脑端、手机端）")
+            if not root:
+                return
+            root = Path(root)
+            candidates = [root] if ((root / "电脑端").is_dir() and
+                                    (root / "手机端").is_dir()) else [
+                p for p in sorted(root.iterdir()) if p.is_dir() and
+                (p / "电脑端").is_dir() and (p / "手机端").is_dir()]
+            if not candidates:
+                raise ValueError("所选文件夹内没有找到“电脑端”和“手机端”结果文件夹")
+
+            valid_exts = {".jpg", ".jpeg", ".png"}
+            def images(folder):
+                return [p for p in sorted(folder.iterdir(), key=lambda p: p.name)
+                        if p.is_file() and p.suffix.lower() in valid_exts]
+
+            groups = [(p.name, images(p / "电脑端"), images(p / "手机端"))
+                      for p in candidates]
+            groups = [g for g in groups if g[1] or g[2]]
+            if not groups:
+                raise ValueError("电脑端、手机端文件夹中没有可拼接的 JPG / PNG")
+
+            pc_w, mb_w, margin, gap, col_gap = 1464, 1200, 50, 36, 60
+            canvas_w = margin * 2 + pc_w + col_gap + mb_w
+            font_file = r"C:\Windows\Fonts\msyh.ttc"
+            bold_file = r"C:\Windows\Fonts\msyhbd.ttc"
+            font = ImageFont.truetype(font_file, 28)
+            title_font = ImageFont.truetype(bold_file, 42)
+            group_font = ImageFont.truetype(bold_file, 34)
+            loaded = []
+            total_h = 145 + margin
+            for name, pc_files, mb_files in groups:
+                pc = [(p, Image.open(p).convert("RGB")) for p in pc_files]
+                mb = [(p, Image.open(p).convert("RGB")) for p in mb_files]
+                pc_h = sum(im.height for _, im in pc) + gap * max(0, len(pc) - 1)
+                mb_h = sum(im.height for _, im in mb) + gap * max(0, len(mb) - 1)
+                height = max(pc_h, mb_h)
+                loaded.append((name, pc, mb, height))
+                total_h += 80 + height
+            total_h += 80 * max(0, len(loaded) - 1)
+
+            canvas = Image.new("RGB", (canvas_w, total_h), (238, 242, 247))
+            draw = ImageDraw.Draw(canvas)
+            draw.rectangle((0, 0, canvas_w, 145), fill=(15, 23, 42))
+            draw.text((margin, 28), "高级 A+ 修改验收预览",
+                      font=title_font, fill="white")
+            draw.text((margin, 88), "左：电脑端 1464×600   ｜   右：手机端 1200×900",
+                      font=font, fill=(147, 197, 253))
+            y = 145
+            for index, (name, pc, mb, height) in enumerate(loaded):
+                draw.rectangle((margin, y, canvas_w - margin, y + 68),
+                               fill=(37, 99, 235))
+                draw.text((margin + 22, y + 12), name, font=group_font, fill="white")
+                y += 80
+                py = my = y
+                for _, im in pc:
+                    if im.width != pc_w:
+                        im.thumbnail((pc_w, 10000))
+                    canvas.paste(im, (margin, py)); py += im.height + gap; im.close()
+                for _, im in mb:
+                    if im.width != mb_w:
+                        im.thumbnail((mb_w, 10000))
+                    canvas.paste(im, (margin + pc_w + col_gap, my))
+                    my += im.height + gap; im.close()
+                y += height
+                if index < len(loaded) - 1:
+                    draw.line((margin, y + 40, canvas_w - margin, y + 40),
+                              fill=(148, 163, 184), width=3)
+                    y += 80
+            output = root / (root.name + "-任务验收预览.jpg")
+            canvas.save(output, "JPEG", quality=92, optimize=True, subsampling=0)
+            canvas.close()
+            self.output_dirs = [root]
+            self.btn_open_dir.configure(state="normal")
+            self.status.set(f"任务预览已生成：{output.name}")
+            os.startfile(str(output))
+        except Exception as exc:
+            append_error_log("生成任务预览失败", traceback.format_exc())
+            self.messagebox.showerror("生成任务预览", f"生成失败：{exc}")
 
     def export_diagnostics(self):
         """生成可直接发给开发者的文本诊断报告。"""
