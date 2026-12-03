@@ -1124,11 +1124,11 @@ def split_a_plus_by_artboards(src, boards, output_root=None, quality=95):
     image = _open_rgb(src)
     outputs = []
     try:
-        # Photoshop 画板坐标可以从负数开始。完整合成 JPG 会把文档左上角
-        # 平移到 (0, 0)，因此需要把画板坐标同步平移；否则最上/最左画板
-        # 会裁到空白区域。最右、最下画板边界与合成图尺寸可确定该偏移。
-        offset_x = image.width - max(b[3] for b in boards)
-        offset_y = image.height - max(b[4] for b in boards)
+        # Photoshop 画板坐标为负数时，完整合成图会把负坐标平移到 0；
+        # 坐标本身为正数时要原样保留。不能用“图像尺寸减最大边界”推算，
+        # 因为文档可能在右侧/底部带额外画布空白，那会造成整批裁切偏移。
+        offset_x = max(0, -min(b[1] for b in boards))
+        offset_y = max(0, -min(b[2] for b in boards))
         categories = []
         if square_boards:
             categories.append(("主副图", square_boards, None))
