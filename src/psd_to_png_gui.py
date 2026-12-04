@@ -41,7 +41,7 @@ from types import SimpleNamespace
 from pathlib import Path
 
 APP_TITLE = "PSD / PSB 一键转 PNG · JPG"
-VERSION = "3.3.2"
+VERSION = "3.4"
 SUPPORTED_EXTS = {".psd", ".psb"}
 FORMATS = ("png", "jpg")
 
@@ -1182,7 +1182,8 @@ def split_a_plus_by_artboards(src, boards, output_root=None, quality=95):
     mb_boards = [b for b in boards
                  if b not in square_boards
                  and abs((b[3] - b[1]) - 1200) <= tolerance]
-    if not pc_boards or not mb_boards:
+    standard_layout = bool(pc_boards or mb_boards)
+    if not standard_layout:
         # 老文件没有标准画板宽度时，保留按列位置识别的兼容回退。
         xs = sorted({b[1] for b in boards})
         if len(xs) < 2:
@@ -1194,7 +1195,7 @@ def split_a_plus_by_artboards(src, boards, output_root=None, quality=95):
             return []
         pc_boards = [b for b in boards if b[1] <= split_x]
         mb_boards = [b for b in boards if b[1] > split_x]
-    if not pc_boards or not mb_boards:
+    if not pc_boards and not mb_boards:
         return []
 
     image = _open_rgb(src)
@@ -1208,10 +1209,10 @@ def split_a_plus_by_artboards(src, boards, output_root=None, quality=95):
         categories = []
         if square_boards:
             categories.append(("主副图", square_boards, None))
-        categories.extend((
-            ("电脑端", pc_boards, 600),
-            ("手机端", mb_boards, 900),
-        ))
+        if pc_boards:
+            categories.append(("电脑端", pc_boards, 600))
+        if mb_boards:
+            categories.append(("手机端", mb_boards, 900))
         for folder, items, tile_h in categories:
             # 从上到下按 y 排序，与人工浏览顺序一致。
             items = sorted(items, key=lambda b: b[2])
@@ -1852,6 +1853,36 @@ def selftest() -> int:
             check("高级A+整体效果图裁到原生画板联合边界",
                   overall_size == (3200, 900), str(overall_size))
 
+            pc_only = d / "pc-only.png"
+            _Image.new("RGB", (1464, 1200), (80, 120, 160)).save(pc_only)
+            pc_only_root = d / "pc-only-output"
+            pc_only_out = split_a_plus_by_artboards(
+                pc_only, [("电脑首页", 0, 0, 1464, 1200)],
+                pc_only_root, quality=90)
+            pc_only_sizes = []
+            for path in pc_only_out:
+                with _Image.open(path) as image:
+                    pc_only_sizes.append(image.size)
+            check("只有电脑端画板时仍按 1464×600 正常导出",
+                  len(pc_only_out) == 2
+                  and pc_only_sizes == [(1464, 600), (1464, 600)],
+                  str(pc_only_sizes))
+
+            mobile_only = d / "mobile-only.png"
+            _Image.new("RGB", (1200, 1800), (160, 120, 80)).save(mobile_only)
+            mobile_only_root = d / "mobile-only-output"
+            mobile_only_out = split_a_plus_by_artboards(
+                mobile_only, [("手机首页", 0, 0, 1200, 1800)],
+                mobile_only_root, quality=90)
+            mobile_only_sizes = []
+            for path in mobile_only_out:
+                with _Image.open(path) as image:
+                    mobile_only_sizes.append(image.size)
+            check("只有手机端画板时仍按 1200×900 正常导出",
+                  len(mobile_only_out) == 2
+                  and mobile_only_sizes == [(1200, 900), (1200, 900)],
+                  str(mobile_only_sizes))
+
             # 参考目录：电脑端/电脑第一屏1.jpg(600) + 电脑第一屏2.jpg(600)
             ref = d / "ref"
             (ref / "电脑端").mkdir(parents=True)
@@ -2350,6 +2381,7 @@ class App:
         files = [Path(p) for p in getattr(self, "files", [])
                  if Path(p).is_file() and Path(p).suffix.lower() in aplus_exts]
         listbox = tk.Listbox(win, height=6)
+        processing = {"active": False}
 
         def refresh():
             listbox.delete(0, "end")
@@ -2361,6 +2393,13 @@ class App:
         APLUS_INPUT_EXTS = aplus_exts
 
         def add_images(paths, replace=False):
+            if processing["active"]:
+                status.set("当前任务正在处理，请完成后再拖入新文件")
+                return 0
+            candidates = collect_aplus(paths)
+            if not candidates:
+                status.set("未识别到可用文件；原队列已保留")
+                return 0
             if replace and files:
                 previous = len(files)
                 files.clear()
@@ -2368,14 +2407,12 @@ class App:
                     f"— 高级 A+ 已替换上次队列（{previous} 个文件），仅保留本次拖入内容")
             existing = {os.path.normcase(os.path.abspath(str(p))) for p in files}
             added = 0
-            for raw in paths:
-                path = Path(clean_drop_path(raw))
-                if path.is_file() and path.suffix.lower() in APLUS_INPUT_EXTS:
-                    key = os.path.normcase(os.path.abspath(str(path)))
-                    if key not in existing:
-                        files.append(path)
-                        existing.add(key)
-                        added += 1
+            for path in candidates:
+                key = os.path.normcase(os.path.abspath(str(path)))
+                if key not in existing:
+                    files.append(path)
+                    existing.add(key)
+                    added += 1
             refresh()
             if added:
                 # 拖入后立刻给出可见反馈，避免用户以为“没反应”。
@@ -2648,10 +2685,13 @@ class App:
                     missing = []
                     if not overall.is_file() or overall.stat().st_size == 0:
                         missing.append("整体效果图")
-                    structured_aplus = bool(boards) or contact_sheet
-                    if structured_aplus and pc_count == 0:
+                    has_pc_boards = any(
+                        abs((b[3] - b[1]) - 1464) <= 4 for b in boards)
+                    has_mobile_boards = any(
+                        abs((b[3] - b[1]) - 1200) <= 4 for b in boards)
+                    if (contact_sheet or has_pc_boards) and pc_count == 0:
                         missing.append("电脑端分图")
-                    if structured_aplus and mobile_count == 0:
+                    if (contact_sheet or has_mobile_boards) and mobile_count == 0:
                         missing.append("手机端分图")
                     check_text = (f"{source_stem}：整体效果图 1 张，电脑端 {pc_count} 张，"
                                   f"手机端 {mobile_count} 张")
@@ -2661,7 +2701,7 @@ class App:
                     else:
                         result_checks.append(check_text)
                         self.log(f"  验收通过：整体效果图 1，电脑端 {pc_count}，手机端 {mobile_count}")
-                    succeeded += 1
+                        succeeded += 1
                     if outputs:
                         try:
                             common = Path(os.path.commonpath(
@@ -2683,6 +2723,7 @@ class App:
                             pass
 
             def done():
+                processing["active"] = False
                 start_button.configure(state="normal")
                 # 本轮完成后清空输入状态。结果目录单独保存，旧源文件不应
                 # 在下一次拖入或重新打开高级 A+ 工作区时再次进入队列。
@@ -2733,6 +2774,7 @@ class App:
             self.aplus_reference = folder
             self.aplus_cut_mode = selected_mode
             self.persist_settings()
+            processing["active"] = True
             start_button.configure(state="disabled")
             status.set(f"正在处理 {len(files)} 张 · 正在按项目结构自动保存")
             threading.Thread(
@@ -2778,9 +2820,9 @@ class App:
                 # 高级 A+：图片与 PSD / PSB 都收；拖入后立即进入专用工作区，
                 # 让用户在列表里看到文件，而不是“拖进去没反应”。
                 added = collect_aplus(paths)
-                previous = len(self.files)
-                self.files = list(added)
                 if added:
+                    previous = len(self.files)
+                    self.files = list(added)
                     if previous:
                         self.log(
                             f"— 高级 A+ 已替换上次队列（{previous} 个文件）")
@@ -2843,8 +2885,8 @@ class App:
                             "*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.psd;*.psb")])
             if paths:
                 added = collect_aplus(paths)
-                self.files = list(added)
                 if added:
+                    self.files = list(added)
                     self.status.set(
                         f"已添加 {len(added)} 个 A+ 连屏图，正在打开高级 A+ 工作区…")
                     self.root.after(
