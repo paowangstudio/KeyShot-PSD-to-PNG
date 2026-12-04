@@ -41,7 +41,7 @@ from types import SimpleNamespace
 from pathlib import Path
 
 APP_TITLE = "PSD / PSB 一键转 PNG · JPG"
-VERSION = "3.4.1"
+VERSION = "3.4.2"
 SUPPORTED_EXTS = {".psd", ".psb"}
 FORMATS = ("png", "jpg")
 
@@ -379,8 +379,8 @@ def build_artboard_script(psd, output_dir, manifest, progress_file=None,
         "/'+n+'-'+z+'.jpg');z++;}"
         "pg('board:'+String(count+1)+':'+String(total)+':'+n);"
         "try{for(var j=0;j<d.layers.length;j++){"
-        "if(d.layers[j].typename=='LayerSet')d.layers[j].visible="
-        "(overview?isNativeArtboard(d.layers[j]):j==i);}app.refresh();"
+        "d.layers[j].visible=(overview?isNativeArtboard(d.layers[j]):j==i);"
+        "}app.refresh();"
         # 原生画板文档在拼合前调用 crop 可能继续保留整张画板工作区；
         # 先拼合内存副本，再按已记录的画板绝对坐标裁切，尺寸才准确。
         "d.flatten();d.crop(rect);"
@@ -566,7 +566,7 @@ def inherit_source_timestamp(src: Path, outputs):
 # 工作模式：key 用于持久化，display/value 用于界面，避免中文文案漂移。
 MODE_DEFS = (
     ("render", "渲染图片", "JPG 放源文件旁", "渲染图片（JPG 放源文件旁）"),
-    ("artboard", "主副图画板", "优先保存到 01-图片", "主副图画板（优先保存到 01-图片）"),
+    ("artboard", "主副图画板 / 图层组", "优先保存到 01-图片", "主副图画板 / 图层组（优先保存到 01-图片）"),
     ("aplus", "高级 A+", "电脑端 / 手机端", "高级 A+ 连屏（电脑端 / 手机端）"),
 )
 MODE_VALUES = {key: value for key, _, _, value in MODE_DEFS}
@@ -1516,7 +1516,7 @@ def convert_artboards(psd: Path, output_dir: Path, progress_cb=None,
         if not outputs and board_errors:
             raise RuntimeError("所有画板导出失败：" + board_errors[-1])
         if not outputs:
-            raise RuntimeError("没有检测到可导出的 Photoshop 画板")
+            raise RuntimeError("没有检测到可导出的 Photoshop 画板或顶层图层组")
         if progress_cb:
             progress_cb("optimizing_jpg")
         # Photoshop 的质量 12 在高细节渲染图上可能产生 10~20 MB 的 JPG。
@@ -1712,6 +1712,10 @@ def selftest() -> int:
     check("型号命名的总览组按联合边界自动识别",
           "rect[0]<=ur[0]+4" in js_artboards
           and "rect[3]>=ur[3]-4" in js_artboards)
+    check("图层组模式隔离全部其他顶层图层",
+          "d.layers[j].visible=(overview?isNativeArtboard(d.layers[j]):j==i)"
+          in js_artboards
+          and "d.layers[j].typename=='LayerSet'" not in js_artboards)
 
     # --- v2.8：三种同名文件策略、PNG/JPG 共用后缀 ---
     with tempfile.TemporaryDirectory(prefix="psdtool_conflict_") as td:
@@ -2494,7 +2498,7 @@ class App:
             ("2", "确认切图方式", "通常保持“亚马逊标准尺寸”", C_PURPLE),
             ("3", "开始转换", "自动生成整体图与两端分图", "#16a34a"),
             ("4", "查看结果文件夹", "优先 01-图片，否则在源文件旁", "#ea580c"),
-        )
+          )
         for index, (number, title, hint, color) in enumerate(step_defs):
             card = tk.Frame(steps, bg=C_CARD, highlightthickness=1,
                             highlightbackground=C_BORDER)
@@ -3047,7 +3051,7 @@ class App:
         conflict = self.conflict.get()
         if conflict not in CONFLICT_CHOICES:
             conflict = "number"
-        mode_label = "主副图画板" if use_folder else "渲染图片"
+        mode_label = "主副图画板 / 图层组" if use_folder else "渲染图片"
         conflict_label = {"number": "自动编号", "overwrite": "覆盖",
                           "skip": "跳过"}[conflict]
         self.log(f"— 开始：模式={mode_label}，{len(files)} 个文件，"
@@ -3241,7 +3245,7 @@ class ModernApp(LegacyApp):
         self.mode_buttons = []
         mode_items = (
             ("渲染图片", "JPG 放在源文件旁", MODE_VALUES["render"], "▣"),
-            ("主副图画板", "优先保存到 01-图片", MODE_VALUES["artboard"], "▦"),
+            ("主副图画板 / 图层组", "优先保存到 01-图片", MODE_VALUES["artboard"], "▦"),
             ("高级 A+", "电脑端 / 手机端", MODE_VALUES["aplus"], "✦"),
         )
 
@@ -3486,9 +3490,9 @@ class ModernApp(LegacyApp):
         elif artboard:
             step_color = "#2563eb"
             step_texts = (
-                ("导入画板源文件", "拖入或选择 PSD / PSB"),
-                ("确认画板与命名", "每个画板使用画板名称"),
-                ("开始转换", "自动逐画板导出 JPG"),
+                ("导入画板或组文件", "拖入或选择 PSD / PSB"),
+                ("确认结构与命名", "使用画板名或顶层组名"),
+                ("开始转换", "自动逐画板或逐组导出"),
                 ("查看结果", "优先 01-图片，否则源文件旁"),
             )
         else:
@@ -3529,12 +3533,12 @@ class ModernApp(LegacyApp):
             self.btn_go.configure(text="第 3 步：打开并转换", fg_color="#7c3aed",
                                   hover_color="#6d28d9")
         elif mode.startswith("主副图画板"):
-            self.page_title.configure(text="主副图画板")
-            self.page_hint.configure(text="按上方 1 → 2 → 3 → 4 操作，每个画板单独导出 JPG")
-            self.drop.configure(text="第 1 步\n将主副图画板 PSD / PSB 拖到这里\n也可以点击此区域选择文件",
+            self.page_title.configure(text="主副图画板 / 图层组")
+            self.page_hint.configure(text="有画板按画板导出；无画板时按顶层图层组逐组导出")
+            self.drop.configure(text="第 1 步\n将画板或图层组 PSD / PSB 拖到这里\n也可以点击此区域选择文件",
                                 bg="#eff6ff", fg="#1d4ed8",
                                 highlightbackground="#60a5fa")
-            self.settings_title.configure(text="第 2 步：确认画板导出设置")
+            self.settings_title.configure(text="第 2 步：确认画板 / 图层组导出设置")
             self.btn_files.configure(text="第 1 步：选择文件")
             self.btn_go.configure(text="第 3 步：开始转换", fg_color="#2563eb",
                                   hover_color="#1d4ed8")
@@ -3706,7 +3710,7 @@ class ModernApp(LegacyApp):
         details = (
             "主要功能\n"
             "• 渲染图片：PSD / PSB 批量导出 JPG / PNG\n"
-            "• 主副图画板：按画板名称逐张导出并生成整体效果图\n"
+            "• 主副图画板 / 图层组：按画板名或顶层组名逐张导出，并生成整体效果图\n"
             "• 高级 A+：自动生成整体图、电脑端和手机端分图\n\n"
             "保存规则\n"
             "• 渲染 JPG 默认保存在源文件旁边\n"
