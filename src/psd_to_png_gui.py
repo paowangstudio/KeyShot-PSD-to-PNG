@@ -107,6 +107,57 @@ def prepare_result_directory(destination: Path):
     return destination, None
 
 
+def load_preview_rgb(path: Path):
+    """读取拼图素材，校正 EXIF 方向并把透明区域安全合成到白底。"""
+    from PIL import Image, ImageOps
+
+    with Image.open(path) as source:
+        image = ImageOps.exif_transpose(source)
+        has_alpha = image.mode in ("RGBA", "LA") or (
+            image.mode == "P" and "transparency" in image.info)
+        if has_alpha:
+            rgba = image.convert("RGBA")
+            white = Image.new("RGBA", rgba.size, "white")
+            white.alpha_composite(rgba)
+            return white.convert("RGB")
+        return image.convert("RGB")
+
+
+def compose_grid_preview(paths, gap=40, padding=40, columns=3,
+                         max_cell_width=1600):
+    """将普通/主副图完整等比缩放后排成网格，不裁切任何图片内容。"""
+    from PIL import Image
+
+    pictures = [load_preview_rgb(path) for path in paths]
+    if not pictures:
+        raise ValueError("没有可拼接的图片")
+    columns = max(1, min(int(columns), len(pictures)))
+    cell_width = min(max_cell_width, max(im.width for im in pictures))
+    prepared = []
+    for image in pictures:
+        if image.width != cell_width:
+            height = round(image.height * cell_width / image.width)
+            resized = image.resize((cell_width, height), Image.Resampling.LANCZOS)
+            image.close()
+            image = resized
+        prepared.append(image)
+    rows = []
+    for start in range(0, len(prepared), columns):
+        row = prepared[start:start + columns]
+        rows.append((row, max(im.height for im in row)))
+    width = padding * 2 + columns * cell_width + gap * (columns - 1)
+    height = padding * 2 + sum(h for _, h in rows) + gap * max(0, len(rows) - 1)
+    canvas = Image.new("RGB", (width, height), "white")
+    y = padding
+    for row, row_height in rows:
+        for column, image in enumerate(row):
+            x = padding + column * (cell_width + gap)
+            canvas.paste(image, (x, y + (row_height - image.height) // 2))
+            image.close()
+        y += row_height + gap
+    return canvas
+
+
 def resource_path(relative: str) -> Path:
     """返回开发环境或 PyInstaller 冻结包内的资源路径。"""
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
@@ -1672,6 +1723,30 @@ def selftest() -> int:
         from PIL import Image as _Image
         with tempfile.TemporaryDirectory(prefix="psdtool_aplus_") as td:
             d = Path(td)
+            # 完成效果图：不同宽度必须统一铺满列宽，同时保留固定间距和
+            # 外边距；透明 PNG 要合成白底而不是变成黑底。
+            preview_red = d / "01-red.png"
+            preview_blue = d / "02-blue.jpg"
+            preview_alpha = d / "03-alpha.png"
+            _Image.new("RGB", (80, 100), "red").save(preview_red)
+            _Image.new("RGB", (100, 100), "blue").save(preview_blue)
+            alpha_image = _Image.new("RGBA", (100, 100), (0, 0, 0, 0))
+            alpha_image.paste((0, 255, 0, 255), (25, 25, 75, 75))
+            alpha_image.save(preview_alpha)
+            alpha_image.close()
+            preview = compose_grid_preview(
+                [preview_red, preview_blue, preview_alpha],
+                gap=40, padding=40, columns=3, max_cell_width=1600)
+            check("完成效果图统一列宽并保留固定间距和四周留白",
+                  preview.size == (460, 205)
+                  and preview.getpixel((40, 40))[0] > 240
+                  and preview.getpixel((0, 0)) == (255, 255, 255),
+                  str(preview.size))
+            check("透明 PNG 在完成效果图中安全合成白底",
+                  preview.getpixel((380, 40)) == (255, 255, 255)
+                  and preview.getpixel((370, 90))[1] > 240)
+            preview.close()
+
             old_result = d / "old-result"
             old_result.mkdir()
             (old_result / "stale.jpg").write_bytes(b"old")
@@ -3322,15 +3397,22 @@ class ModernApp(LegacyApp):
             self.btn_go.configure(text="第 3 步：开始转换", fg_color="#2563eb",
                                   hover_color="#1d4ed8")
 
-    def generate_task_preview(self):
+    def generate_task_preview(self, selected_root=None):
         """通用任务拼图：A+ 双列，主副图/普通图片自动网格，文件名标注型号。"""
         try:
             from PIL import Image
-            root = self.filedialog.askdirectory(
-                title="选择一个任务文件夹，或包含多个型号的总文件夹")
-            if not root:
+            if selected_root is None:
+                root = self.filedialog.askdirectory(
+                    title="选择一个任务文件夹，或包含多个型号的总文件夹")
+                if not root:
+                    return
+                self.btn_task_preview.configure(state="disabled")
+                self.status.set("正在生成完成效果图，大图较多时请稍候…")
+                threading.Thread(
+                    target=self.generate_task_preview, args=(Path(root),),
+                    daemon=True).start()
                 return
-            root = Path(root)
+            root = Path(selected_root)
             valid_exts = {".jpg", ".jpeg", ".png", ".webp"}
 
             def files(folder):
@@ -3368,8 +3450,8 @@ class ModernApp(LegacyApp):
                 if mode == "dual":
                     pc_dir = endpoint(model, ("电脑端", "电脑"))
                     mb_dir = endpoint(model, ("手机端", "手机"))
-                    pc = [Image.open(p).convert("RGB") for p in files(pc_dir)]
-                    mb = [Image.open(p).convert("RGB") for p in files(mb_dir)]
+                    pc = [load_preview_rgb(p) for p in files(pc_dir)]
+                    mb = [load_preview_rgb(p) for p in files(mb_dir)]
                     if not pc and not mb:
                         continue
                     column_gap = gap
@@ -3389,34 +3471,11 @@ class ModernApp(LegacyApp):
                         y += im.height + gap; im.close()
                 else:
                     source = model / "主副图" if files(model / "主副图") else model
-                    pictures = [Image.open(p).convert("RGB") for p in files(source)]
-                    if not pictures:
+                    source_files = files(source)
+                    if not source_files:
                         continue
-                    columns = min(3, len(pictures))
-                    cell_width = min(1600, max(im.width for im in pictures))
-                    prepared = []
-                    for im in pictures:
-                        # 每张图都统一到列宽；较窄图片也需放大，否则格子内部会
-                        # 留下左右白边，视觉上形成无法验收的“间隙”。
-                        if im.width != cell_width:
-                            height = round(im.height * cell_width / im.width)
-                            resized = im.resize((cell_width, height), Image.Resampling.LANCZOS)
-                            im.close(); im = resized
-                        prepared.append(im)
-                    rows = []
-                    for start in range(0, len(prepared), columns):
-                        row = prepared[start:start + columns]
-                        rows.append((row, max(im.height for im in row)))
-                    width = padding * 2 + columns * cell_width + gap * (columns - 1)
-                    height = padding * 2 + sum(h for _, h in rows) + gap * max(0, len(rows) - 1)
-                    canvas = Image.new("RGB", (width, height), "white")
-                    y = padding
-                    for row, row_height in rows:
-                        for column, im in enumerate(row):
-                            x = padding + column * (cell_width + gap) + (cell_width - im.width) // 2
-                            canvas.paste(im, (x, y + (row_height - im.height) // 2))
-                            im.close()
-                        y += row_height + gap
+                    canvas = compose_grid_preview(
+                        source_files, gap=gap, padding=padding, columns=3)
 
                 output = model / (model.name + "-完成效果图.jpg")
                 canvas.save(output, "JPEG", quality=92, optimize=True, subsampling=0)
@@ -3424,13 +3483,21 @@ class ModernApp(LegacyApp):
 
             if not generated:
                 raise ValueError("所选目录中没有可拼接的 JPG / PNG / WEBP")
-            self.output_dirs = sorted({p.parent for p in generated})
-            self.btn_open_dir.configure(state="normal")
-            self.status.set(f"已为 {len(generated)} 个文件夹分别生成完成效果图")
+            def finish():
+                self.output_dirs = sorted({p.parent for p in generated})
+                self.btn_open_dir.configure(state="normal")
+                self.btn_task_preview.configure(state="normal")
+                self.status.set(
+                    f"已为 {len(generated)} 个文件夹分别生成完成效果图")
+            self.ui(finish)
             os.startfile(str(generated[0].parent))
         except Exception as exc:
             append_error_log("生成完成效果图失败", traceback.format_exc())
-            self.messagebox.showerror("完成效果图拼图", f"生成失败：{exc}")
+            def fail(message=str(exc)):
+                self.btn_task_preview.configure(state="normal")
+                self.status.set("生成完成效果图失败，可打开故障诊断查看详情")
+                self.messagebox.showerror("完成效果图拼图", f"生成失败：{message}")
+            self.ui(fail)
 
     def export_diagnostics(self):
         """生成可直接发给开发者的文本诊断报告。"""
