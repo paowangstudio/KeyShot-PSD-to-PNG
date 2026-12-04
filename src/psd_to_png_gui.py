@@ -41,7 +41,7 @@ from types import SimpleNamespace
 from pathlib import Path
 
 APP_TITLE = "PSD / PSB 一键转 PNG · JPG"
-VERSION = "3.3.1"
+VERSION = "3.3.2"
 SUPPORTED_EXTS = {".psd", ".psb"}
 FORMATS = ("png", "jpg")
 
@@ -2360,7 +2360,12 @@ class App:
         # PSB 会先用 Photoshop 渲染成临时 JPG 再切图（见 run_worker）。
         APLUS_INPUT_EXTS = aplus_exts
 
-        def add_images(paths):
+        def add_images(paths, replace=False):
+            if replace and files:
+                previous = len(files)
+                files.clear()
+                self.log(
+                    f"— 高级 A+ 已替换上次队列（{previous} 个文件），仅保留本次拖入内容")
             existing = {os.path.normcase(os.path.abspath(str(p))) for p in files}
             added = 0
             for raw in paths:
@@ -2384,13 +2389,14 @@ class App:
                 filetypes=[("图片 / PSD / PSB",
                             "*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.psd;*.psb")])
             if selected:
-                add_images(selected)
+                add_images(selected, replace=True)
 
         # 暴露给主界面：拖入后可直接补进已打开的工作区，不会重复开窗。
         self._aplus_add_images = add_images
         if self.DND_FILES:
             drop_cb = lambda event: (
-                add_images(clean_drop_list(self.root.tk.splitlist(event.data))), "copy")[1]
+                add_images(clean_drop_list(self.root.tk.splitlist(event.data)),
+                           replace=True), "copy")[1]
             # 整个窗口都可拖入，避免用户拖到标题栏/设置区时“没反应”。
             for widget in (win, listbox):
                 try:
@@ -2678,6 +2684,11 @@ class App:
 
             def done():
                 start_button.configure(state="normal")
+                # 本轮完成后清空输入状态。结果目录单独保存，旧源文件不应
+                # 在下一次拖入或重新打开高级 A+ 工作区时再次进入队列。
+                files.clear()
+                self.files = []
+                refresh()
                 location = str(result_dirs[0]) if result_dirs else "未生成文件"
                 status.set(f"完成：成功 {succeeded}，失败 {len(failed)} · {location}")
                 if failed:
@@ -2766,17 +2777,18 @@ class App:
             if aplus_mode:
                 # 高级 A+：图片与 PSD / PSB 都收；拖入后立即进入专用工作区，
                 # 让用户在列表里看到文件，而不是“拖进去没反应”。
-                existing = {os.path.normcase(os.path.abspath(str(p)))
-                            for p in self.files}
-                added = [p for p in collect_aplus(paths)
-                         if os.path.normcase(os.path.abspath(str(p)))
-                         not in existing]
-                self.files.extend(added)
+                added = collect_aplus(paths)
+                previous = len(self.files)
+                self.files = list(added)
                 if added:
+                    if previous:
+                        self.log(
+                            f"— 高级 A+ 已替换上次队列（{previous} 个文件）")
                     self.status.set(
                         f"已添加 {len(added)} 个 A+ 连屏图，正在打开高级 A+ 工作区…")
                     self.log(f"高级 A+：拖入 {len(added)} 个文件，打开专用工作区")
-                    self.root.after(120, lambda: self._open_aplus_with(added))
+                    self.root.after(
+                        120, lambda: self._open_aplus_with(added, replace=True))
                 else:
                     self.status.set("未识别到可用文件（支持 JPG / PNG / PSD / PSB）")
                     self.log("! 高级 A+ 拖入没有可用文件；支持 JPG / PNG / PSD / PSB")
@@ -2797,14 +2809,14 @@ class App:
         # TkDND 回调必须返回一个动作；返回 None 可能被 Tcl 当作无效动作。
         return getattr(event, "action", "copy") or "copy"
 
-    def _open_aplus_with(self, paths=None):
+    def _open_aplus_with(self, paths=None, replace=False):
         """打开（或激活）高级 A+ 工作区，并补入本次拖入的文件。"""
         win = getattr(self, "_aplus_win", None)
         if win is not None:
             try:
                 if win.winfo_exists():
                     if paths and getattr(self, "_aplus_add_images", None):
-                        self._aplus_add_images(paths)
+                        self._aplus_add_images(paths, replace=replace)
                     win.deiconify()
                     win.lift()
                     return
@@ -2812,7 +2824,7 @@ class App:
                 pass
         self.open_a_plus()
         if paths and getattr(self, "_aplus_add_images", None):
-            self._aplus_add_images(paths)
+            self._aplus_add_images(paths, replace=replace)
 
     def _on_aplus_close(self, win):
         """关闭高级 A+ 工作区时清理引用，下次可重新打开。"""
@@ -2830,16 +2842,13 @@ class App:
                 filetypes=[("图片 / PSD / PSB",
                             "*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.psd;*.psb")])
             if paths:
-                existing = {os.path.normcase(os.path.abspath(str(p)))
-                            for p in self.files}
-                added = [p for p in collect_aplus(paths)
-                         if os.path.normcase(os.path.abspath(str(p)))
-                         not in existing]
-                self.files.extend(added)
+                added = collect_aplus(paths)
+                self.files = list(added)
                 if added:
                     self.status.set(
                         f"已添加 {len(added)} 个 A+ 连屏图，正在打开高级 A+ 工作区…")
-                    self.root.after(120, lambda: self._open_aplus_with(added))
+                    self.root.after(
+                        120, lambda: self._open_aplus_with(added, replace=True))
             return
         paths = self.filedialog.askopenfilenames(
             title="选择 Photoshop 文件",
