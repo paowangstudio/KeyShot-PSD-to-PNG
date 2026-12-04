@@ -41,7 +41,7 @@ from types import SimpleNamespace
 from pathlib import Path
 
 APP_TITLE = "PSD / PSB 一键转 PNG · JPG"
-VERSION = "3.4"
+VERSION = "3.4.1"
 SUPPORTED_EXTS = {".psd", ".psb"}
 FORMATS = ("png", "jpg")
 
@@ -460,6 +460,28 @@ def collect_aplus(paths) -> list:
         except (OSError, ValueError):
             continue
     return found
+
+
+def aplus_queue_rows(paths) -> list[str]:
+    """生成高级 A+ 队列的可核对文本：每个源文件都显示名称和保存位置。"""
+    rows = []
+    for index, raw in enumerate(paths, 1):
+        source = Path(raw)
+        destination = project_export_root(source) / source.stem
+        rows.append(f"{index}. {source.name}")
+        rows.append(f"    保存到：{destination}")
+    return rows
+
+
+def file_selection_summary(paths, max_visible=4) -> list[str]:
+    """生成主拖入区的多文件摘要，限制行数但始终显示真实总数。"""
+    names = [Path(path).name for path in paths]
+    lines = [f"已选择 {len(names)} 个文件"]
+    visible = names[:max_visible]
+    lines.extend(f"{index}. {name}" for index, name in enumerate(visible, 1))
+    if len(names) > len(visible):
+        lines.append(f"… 另有 {len(names) - len(visible)} 个文件")
+    return lines
 
 
 def clean_drop_path(raw):
@@ -1644,6 +1666,24 @@ def selftest() -> int:
         fallback_src.parent.mkdir()
         check("找不到 01- 图片时回退源文件旁",
               project_export_root(fallback_src) == fallback_src.parent)
+        queue_rows = aplus_queue_rows([board_src, fallback_src])
+        check("高级 A+ 队列逐项显示全部文件名",
+              len(queue_rows) == 4
+              and "1. NTT164-B.psd" in queue_rows[0]
+              and "2. 主图.psd" in queue_rows[2], str(queue_rows))
+        check("高级 A+ 队列逐项显示各自保存位置",
+              sum("保存到：" in row for row in queue_rows) == 2
+              and str(image_root / "NTT164-B") in queue_rows[1]
+              and str(fallback_src.parent / "主图") in queue_rows[3],
+              str(queue_rows))
+        selection_lines = file_selection_summary(
+            [board_src, fallback_src, src, d / "第四个.psd", d / "第五个.psb"])
+        check("主拖入区显示多文件总数、名称和剩余数量",
+              selection_lines[0] == "已选择 5 个文件"
+              and "1. NTT164-B.psd" in selection_lines
+              and "2. 主图.psd" in selection_lines
+              and selection_lines[-1] == "… 另有 1 个文件",
+              str(selection_lines))
         o3 = unique_outputs(src, ("jpg",))
         check("渲染模式只选 JPG 时不生成图层文本",
               set(o3) == {"jpg"})
@@ -2381,12 +2421,14 @@ class App:
         files = [Path(p) for p in getattr(self, "files", [])
                  if Path(p).is_file() and Path(p).suffix.lower() in aplus_exts]
         listbox = tk.Listbox(win, height=6)
+        queue_count = tk.StringVar(value=f"已选择 {len(files)} 个文件")
         processing = {"active": False}
 
         def refresh():
             listbox.delete(0, "end")
-            for path in files:
-                listbox.insert("end", str(path))
+            for row in aplus_queue_rows(files):
+                listbox.insert("end", row)
+            queue_count.set(f"已选择 {len(files)} 个文件")
 
         # 高级 A+ 的输入既可以是已导出的图片，也可以直接是 PSD / PSB 连屏源图。
         # PSB 会先用 Photoshop 渲染成临时 JPG 再切图（见 run_worker）。
@@ -2415,9 +2457,8 @@ class App:
                     added += 1
             refresh()
             if added:
-                # 拖入后立刻给出可见反馈，避免用户以为“没反应”。
-                first_out = project_export_root(files[-added]) / Path(files[-added]).stem
-                status.set(f"已添加 {added} 个；将保存到：{first_out}")
+                status.set(
+                    f"本次添加 {added} 个，共 {len(files)} 个；请在列表中逐项核对")
             return added
 
         def pick_images():
@@ -2562,10 +2603,12 @@ class App:
         lh.pack(fill="x", padx=12, pady=(8, 0))
         tk.Label(lh, text="连屏图列表（窗口任意位置可拖入）", font=FB,
                  bg=C_CARD, fg=C_SUB).pack(side="left")
-        tk.Label(lh, text="JPG / PNG / PSD / PSB", font=F, bg=C_CARD,
-                 fg=C_MUTED).pack(side="right")
+        tk.Label(lh, textvariable=queue_count, font=FB, bg=C_CARD,
+                 fg=C_PRIMARY).pack(side="right")
         listbox.configure(bg=C_CARD, fg=C_INK, relief="flat",
-                          highlightthickness=0, font=("Consolas", 9))
+                          highlightthickness=0, font=("Microsoft YaHei UI", 9),
+                          activestyle="none", exportselection=False,
+                          selectbackground="#dbeafe", selectforeground=C_INK)
         listbox.pack(in_=list_card, fill="both", expand=True, padx=8, pady=(4, 8))
 
         status = tk.StringVar(value="请添加新版连屏图")
@@ -2787,8 +2830,8 @@ class App:
         # 显示从主界面带入的 PSD / PSB；若有文件则提示用户直接点开始。
         refresh()
         if files:
-            first_out = project_export_root(files[0]) / Path(files[0]).stem
-            status.set(f"已带入 {len(files)} 个源文件；将保存到：{first_out}")
+            status.set(
+                f"已带入 {len(files)} 个源文件；文件名和保存位置已逐项列出")
             self.log(f"高级 A+：已从主界面带入 {len(files)} 个 PSD / PSB 源文件")
 
     def add_paths(self, paths):
@@ -2800,6 +2843,7 @@ class App:
                  if os.path.normcase(os.path.abspath(str(p))) not in existing]
         self.files.extend(added)
         if added:
+            self.refresh_drop_summary()
             total = sum(p.stat().st_size for p in self.files if p.exists())
             self.status.set(f"已加入 {len(self.files)} 个文件，共 {human_size(total)}；点「开始转换」")
             for p in added[:8]:
@@ -2823,6 +2867,7 @@ class App:
                 if added:
                     previous = len(self.files)
                     self.files = list(added)
+                    self.refresh_drop_summary()
                     if previous:
                         self.log(
                             f"— 高级 A+ 已替换上次队列（{previous} 个文件）")
@@ -2887,6 +2932,7 @@ class App:
                 added = collect_aplus(paths)
                 if added:
                     self.files = list(added)
+                    self.refresh_drop_summary()
                     self.status.set(
                         f"已添加 {len(added)} 个 A+ 连屏图，正在打开高级 A+ 工作区…")
                     self.root.after(
@@ -2911,6 +2957,25 @@ class App:
         self.files = []
         self.status.set("等待文件")
         self.log("已清空列表。")
+        self.sync_mode_ui()
+
+    def refresh_drop_summary(self):
+        """在主拖入区显示全部已选文件的摘要，避免多选后只看到一项。"""
+        if not self.files or not hasattr(self, "drop"):
+            return
+        lines = file_selection_summary(self.files)
+        if self.output_mode.get().startswith("高级 A+"):
+            lines.append("可继续拖入替换，或点击第 3 步开始转换")
+            colors = {"bg": "#f5f3ff", "fg": "#6d28d9",
+                      "highlightbackground": "#a78bfa"}
+        else:
+            lines.append("可继续拖入替换，或开始转换")
+            colors = {"bg": "#eff6ff", "fg": "#1d4ed8",
+                      "highlightbackground": "#60a5fa"}
+        try:
+            self.drop.configure(text="\n".join(lines), **colors)
+        except Exception:
+            pass
 
     def request_stop(self):
         if not self.busy:
@@ -3483,6 +3548,8 @@ class ModernApp(LegacyApp):
             self.btn_files.configure(text="第 1 步：选择文件")
             self.btn_go.configure(text="第 3 步：开始转换", fg_color="#2563eb",
                                   hover_color="#1d4ed8")
+        if self.files:
+            self.refresh_drop_summary()
 
     def generate_task_preview(self, selected_root=None):
         """通用任务拼图：A+ 双列，主副图/普通图片自动网格，文件名标注型号。"""
