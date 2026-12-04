@@ -41,7 +41,7 @@ from types import SimpleNamespace
 from pathlib import Path
 
 APP_TITLE = "PSD / PSB 一键转 PNG · JPG"
-VERSION = "3.3"
+VERSION = "3.3.1"
 SUPPORTED_EXTS = {".psd", ".psb"}
 FORMATS = ("png", "jpg")
 
@@ -1132,6 +1132,31 @@ def _safe_artboard_name(raw):
     return name or "未命名画板"
 
 
+def save_a_plus_overall(src, output, boards=None, quality=95):
+    """保存高级 A+ 整体效果图，并裁掉 Photoshop 画板工作区外的空白。
+
+    Photoshop 合成整稿会保留画板外围的透明工作区；转成 JPG 后这些区域
+    显示为白色。存在原生画板时按所有画板的联合边界裁切，只移除外围区域，
+    不改变画板内部内容，也不影响电脑端/手机端标准分图尺寸。
+    """
+    image = _open_rgb(src)
+    try:
+        if boards:
+            offset_x = max(0, -min(b[1] for b in boards))
+            offset_y = max(0, -min(b[2] for b in boards))
+            left = max(0, min(b[1] for b in boards) + offset_x)
+            top = max(0, min(b[2] for b in boards) + offset_y)
+            right = min(image.width, max(b[3] for b in boards) + offset_x)
+            bottom = min(image.height, max(b[4] for b in boards) + offset_y)
+            if right > left and bottom > top:
+                cropped = image.crop((left, top, right, bottom))
+                image.close()
+                image = cropped
+        _save_jpeg(image, Path(output), quality)
+    finally:
+        image.close()
+
+
 def split_a_plus_by_artboards(src, boards, output_root=None, quality=95):
     """按画板坐标与名字切图。画板高于屏高时按屏高均分并加 1/2 序号。
 
@@ -1819,6 +1844,13 @@ def selftest() -> int:
                   and any(s.startswith("电脑端") for s in mixed_rel)
                   and any(s.startswith("手机端") for s in mixed_rel),
                   str(mixed_rel))
+
+            overall = d / "mixed-overall.jpg"
+            save_a_plus_overall(mixed, overall, mixed_boards, quality=90)
+            with _Image.open(overall) as overall_image:
+                overall_size = overall_image.size
+            check("高级A+整体效果图裁到原生画板联合边界",
+                  overall_size == (3200, 900), str(overall_size))
 
             # 参考目录：电脑端/电脑第一屏1.jpg(600) + 电脑第一屏2.jpg(600)
             ref = d / "ref"
@@ -2565,14 +2597,8 @@ class App:
 
                     # 除了电脑端/手机端分图，结果文件夹根目录始终保留完整大图。
                     overall = destination_root / f"{source_stem}-整体效果图.jpg"
-                    if work.suffix.lower() in {".jpg", ".jpeg"}:
-                        shutil.copy2(work, overall)
-                    else:
-                        from PIL import Image
-                        with Image.open(work) as full_image:
-                            full_image.convert("RGB").save(
-                                overall, "JPEG", quality=jpg_quality,
-                                subsampling=0)
+                    save_a_plus_overall(
+                        work, overall, boards=boards, quality=jpg_quality)
 
                     outputs = []
                     if boards:
