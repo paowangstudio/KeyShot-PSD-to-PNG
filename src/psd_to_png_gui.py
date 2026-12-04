@@ -41,7 +41,7 @@ from types import SimpleNamespace
 from pathlib import Path
 
 APP_TITLE = "PSD / PSB 一键转 PNG · JPG"
-VERSION = "3.2"
+VERSION = "3.3"
 SUPPORTED_EXTS = {".psd", ".psb"}
 FORMATS = ("png", "jpg")
 
@@ -2522,6 +2522,7 @@ class App:
             for src in selected:
                 temp_jpg = None
                 source_psd = None
+                boards = []
                 try:
                     work = Path(src)
                     source_stem = work.stem
@@ -2535,6 +2536,20 @@ class App:
                         temp_jpg = tmp_dir / f"aplus_{abs(hash(str(work)))}{work.stem}.jpg"
                         render_psd_to_jpg(work, temp_jpg)
                         work = temp_jpg
+
+                        # PSD/PSB 的原生画板是最可靠的业务结构。先读取画板，
+                        # 不再要求整张合成图必须先命中“双列总图”尺寸；否则画板
+                        # 周围留白、负坐标或不同排列方式会把有效 A+ 稿误判成普通图。
+                        try:
+                            self.ui(lambda: status.set("正在读取并识别高级 A+ 画板…"))
+                            mf = tmp_dir / f"artboards_{abs(hash(str(source_psd)))}.txt"
+                            boards = read_artboards(source_psd, mf)
+                            if boards:
+                                self.log(
+                                    f"√ 高级A+：{src.name} 检测到 {len(boards)} 个 Photoshop 画板")
+                        except Exception as be:
+                            self.log(f"! 画板读取失败，继续使用整图识别：{be}")
+                            boards = []
 
                     # 先确认本次源图可读取；确认后完整替换该源文件的旧结果，
                     # 避免上次多出的分图残留并混入本次验收。
@@ -2559,29 +2574,23 @@ class App:
                                 overall, "JPEG", quality=jpg_quality,
                                 subsampling=0)
 
-                    if contact_sheet:
+                    outputs = []
+                    if boards:
+                        outputs = split_a_plus_by_artboards(
+                            work, boards, destination_root, jpg_quality)
+                        if outputs:
+                            self.log(
+                                f"√ 高级A+：{src.name} 已按画板尺寸和名称导出")
+
+                    if outputs:
+                        pass
+                    elif contact_sheet:
                         # 3648px 等宽的电脑端+手机端组合总图：自动识别两列和白色间隔。
                         ref = Path(folder) if (selected_mode == "reference" and folder) else None
-                        outputs = []
-                        # 优先读取 PSD / PSB 的画板名字来命名（画板名即业务名）。
-                        if source_psd is not None:
-                            try:
-                                self.ui(lambda: status.set("正在读取画板名字…"))
-                                mf = tmp_dir / f"artboards_{abs(hash(str(source_psd)))}.txt"
-                                boards = read_artboards(source_psd, mf)
-                                if boards:
-                                    outputs = split_a_plus_by_artboards(
-                                        work, boards, destination_root, jpg_quality)
-                                    if outputs:
-                                        self.log(f"√ 高级A+：{src.name} 使用画板名字命名（{len(boards)} 个画板）")
-                            except Exception as be:
-                                self.log(f"! 画板名字读取失败，回退参考命名：{be}")
-                                outputs = []
-                        if not outputs:
-                            # 读不到画板则沿用参考文件夹的中文业务名。
-                            outputs = split_a_plus_contact_sheet(
-                                work, destination_root, jpg_quality,
-                                reference_root=ref)
+                        # 没有原生画板时，沿用双列总图和参考文件夹命名。
+                        outputs = split_a_plus_contact_sheet(
+                            work, destination_root, jpg_quality,
+                            reference_root=ref)
                     elif selected_mode == "reference":
                         outputs = split_a_plus_reference(
                             work, Path(folder), jpg_quality,
@@ -2607,9 +2616,10 @@ class App:
                     missing = []
                     if not overall.is_file() or overall.stat().st_size == 0:
                         missing.append("整体效果图")
-                    if contact_sheet and pc_count == 0:
+                    structured_aplus = bool(boards) or contact_sheet
+                    if structured_aplus and pc_count == 0:
                         missing.append("电脑端分图")
-                    if contact_sheet and mobile_count == 0:
+                    if structured_aplus and mobile_count == 0:
                         missing.append("手机端分图")
                     check_text = (f"{source_stem}：整体效果图 1 张，电脑端 {pc_count} 张，"
                                   f"手机端 {mobile_count} 张")
@@ -3563,7 +3573,7 @@ class ModernApp(LegacyApp):
             "• 处理 PSD / PSB 需要安装 Adobe Photoshop\n"
             "• 所有文件均在本机处理，不会上传\n\n"
             "版权信息\n"
-            "Copyright © 2026 炮王电商设计工具箱\n"
+            "Copyright © 2026 Paowang Design Studio\n"
             "开源许可：MIT License"
         )
         ctk.CTkLabel(card, text=details, justify="left", anchor="nw",
