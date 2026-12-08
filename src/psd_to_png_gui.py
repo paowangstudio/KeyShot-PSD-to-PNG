@@ -41,7 +41,7 @@ from types import SimpleNamespace
 from pathlib import Path
 
 APP_TITLE = "PSD / PSB 一键转 PNG · JPG"
-VERSION = "3.4.2"
+VERSION = "3.4.3"
 SUPPORTED_EXTS = {".psd", ".psb"}
 FORMATS = ("png", "jpg")
 
@@ -121,6 +121,19 @@ def load_preview_rgb(path: Path):
             white.alpha_composite(rgba)
             return white.convert("RGB")
         return image.convert("RGB")
+
+
+def image_is_blank(path: Path) -> bool:
+    """识别导出的纯白/近纯白占位图；真实白底产品仍会因像素变化被保留。"""
+    from PIL import Image, ImageStat
+
+    with Image.open(path) as image:
+        probe = image.convert("RGB").resize((64, 64))
+        try:
+            stat = ImageStat.Stat(probe)
+            return max(stat.stddev) < 0.8 and min(stat.mean) > 250
+        finally:
+            probe.close()
 
 
 def compose_grid_preview(paths, gap=40, padding=40, columns=3,
@@ -586,6 +599,7 @@ DEFAULT_SETTINGS = {
     "aplus_reference": "",
     "aplus_cut_mode": "fixed",
     "aplus_output_root": r"D:\2026\NTT\NTT164\01- 图片",
+    "topmost": False,
 }
 
 SETTINGS_PATH = (Path(os.environ.get("APPDATA", tempfile.gettempdir())) /
@@ -679,7 +693,7 @@ def normalize_settings(data):
     conflict = data.get("conflict")
     if isinstance(conflict, str) and conflict in CONFLICT_CHOICES:
         out["conflict"] = conflict
-    for flag in ("png", "jpg"):
+    for flag in ("png", "jpg", "topmost"):
         value = data.get(flag)
         if isinstance(value, bool):
             out[flag] = value
@@ -1522,12 +1536,18 @@ def convert_artboards(psd: Path, output_dir: Path, progress_cb=None,
         # Photoshop 的质量 12 在高细节渲染图上可能产生 10~20 MB 的 JPG。
         # 用 4:4:4、质量 99 的优化编码保留肉眼质量，同时匹配电商交付体积。
         from PIL import Image
+        kept_outputs = []
         for exported in outputs:
             if cancel_event and cancel_event.is_set():
                 raise ConversionCancelled(
                     f"已安全停止；当前文件已导出 {len(outputs)} 张")
             temp_jpg = exported.with_name(exported.stem + ".opt.tmp.jpg")
             try:
+                if image_is_blank(exported):
+                    exported.unlink(missing_ok=True)
+                    if info_cb:
+                        info_cb(f"WARN:{exported.name} 是空白占位组，已自动跳过")
+                    continue
                 with Image.open(exported) as image:
                     info = image.info.copy()
                     save_kwargs = {
@@ -1539,6 +1559,7 @@ def convert_artboards(psd: Path, output_dir: Path, progress_cb=None,
                         save_kwargs["dpi"] = info["dpi"]
                     image.convert("RGB").save(temp_jpg, "JPEG", **save_kwargs)
                 os.replace(temp_jpg, exported)
+                kept_outputs.append(exported)
             except Exception as exc:
                 try:
                     temp_jpg.unlink(missing_ok=True)
@@ -1546,7 +1567,11 @@ def convert_artboards(psd: Path, output_dir: Path, progress_cb=None,
                     pass
                 if info_cb:
                     info_cb(f"WARN:{exported.name} 体积优化失败，已保留原图：{exc}")
-        return outputs
+                if exported.exists():
+                    kept_outputs.append(exported)
+        if not kept_outputs:
+            raise RuntimeError("检测到的画板或图层组均为空白占位内容")
+        return kept_outputs
     finally:
         stop_monitor.set()
         if monitor:
@@ -2016,6 +2041,8 @@ class App:
         self.aplus_output_root = self.settings["aplus_output_root"]
 
         self.root = TkinterDnD.Tk() if TkinterDnD else tk.Tk()
+        self.keep_on_top = tk.BooleanVar(value=self.settings["topmost"])
+        self.root.attributes("-topmost", bool(self.keep_on_top.get()))
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
         self.root.report_callback_exception = self.report_callback_exception
         self.root.title(APP_TITLE)
@@ -2083,6 +2110,11 @@ class App:
         tk.Label(header, text=f"v{VERSION}", font=("Segoe UI", 10, "bold"),
                  bg="#1f2937", fg="#93c5fd", padx=10, pady=3).pack(
                      side="right", padx=20)
+        tk.Checkbutton(
+            header, text="固定在前面", variable=self.keep_on_top,
+            command=self.toggle_topmost, font=F, bg=C_HEADER, fg="#d1d5db",
+            selectcolor="#1f2937", activebackground=C_HEADER,
+            activeforeground="white", relief="flat").pack(side="right")
 
         body = tk.Frame(self.root, bg=C_BG)
         body.pack(fill="both", expand=True, padx=18, pady=(14, 12))
@@ -2350,9 +2382,27 @@ class App:
             "aplus_reference": self.aplus_reference,
             "aplus_cut_mode": self.aplus_cut_mode,
             "aplus_output_root": self.aplus_output_root,
+            "topmost": bool(self.keep_on_top.get()),
         }
         self.settings = data
         save_settings(data)
+
+    def toggle_topmost(self):
+        """让资源管理器可继续点选文件，同时保持本窗口不被遮住。"""
+        enabled = bool(self.keep_on_top.get())
+        self.root.attributes("-topmost", enabled)
+        if hasattr(self, "topmost_button"):
+            self.topmost_button.configure(
+                fg_color="#dbeafe" if enabled else "transparent",
+                text_color="#2563eb" if enabled else "#64748b",
+                hover_color="#bfdbfe" if enabled else "#e2e8f0")
+        self.persist_settings()
+        self.log("窗口已固定在最前面。" if enabled else "窗口已恢复普通显示。")
+
+    def toggle_topmost_from_button(self):
+        """现代界面的图钉按钮负责切换布尔状态。"""
+        self.keep_on_top.set(not bool(self.keep_on_top.get()))
+        self.toggle_topmost()
 
     def on_close(self):
         self.persist_settings()
@@ -3284,6 +3334,15 @@ class ModernApp(LegacyApp):
 
         top = ctk.CTkFrame(main, fg_color="transparent")
         top.grid(row=0, column=0, sticky="ew", padx=28, pady=(20, 10))
+        topmost_enabled = bool(self.keep_on_top.get())
+        self.topmost_button = ctk.CTkButton(
+            top, text="📌", width=38, height=34, corner_radius=9,
+            command=self.toggle_topmost_from_button,
+            font=("Segoe UI Emoji", 16),
+            fg_color="#dbeafe" if topmost_enabled else "transparent",
+            text_color="#2563eb" if topmost_enabled else "#64748b",
+            hover_color="#bfdbfe" if topmost_enabled else "#e2e8f0")
+        self.topmost_button.pack(side="right", anchor="n", pady=5)
         self.page_title = ctk.CTkLabel(top, text="渲染图片",
                                       text_color="#111827", font=title_font)
         self.page_title.pack(anchor="w")
